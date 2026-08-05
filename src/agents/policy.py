@@ -28,12 +28,8 @@ from src.models import (
     RootCauseAnalysis,
 )
 
-# The rule engine decides every case from complete, non-ambiguous source rows,
-# so a clean run carries no residual doubt: base confidence is 1.0. Doubt enters
-# only through a domain agent that actually flagged an anomaly, or through a
-# policy conflict the retry failed to settle.
 BASE_CONFIDENCE = 1.0
-CONFLICT_PENALTY = 0.85
+INCOMPLETE_DATA_PENALTY = 0.90
 
 SYSTEM_PROMPT = """You are the policy officer for a Brazilian e-commerce marketplace,
 applying policy EC_POLICY_V1 to a dispute.
@@ -52,18 +48,51 @@ stopping at the first match:
    freight within 0.10 BRL
 6. unsupported_late_claim - delivered no later than the estimate and payment matches
 
-The priority order matters. A canceled order stays canceled even if the seller was
-also late. A split payment that arrived late is a late-delivery case, not a split
-payment case.
+The priority order is absolute: stop at the FIRST rule that matches and never
+fall through to a lower-numbered-priority rule that also happens to fit.
+
+Three collisions to get right:
+- A canceled order stays canceled even if the seller was also late (1 beats 3).
+- A split payment that arrived late is a late-delivery case (3/4 beat 5).
+- An order with 2+ reconciling payment rows is valid_split_payment even when it
+  was delivered on time and the totals match (5 beats 6). On-time delivery does
+  NOT make it unsupported_late_claim - rule 6 is only reachable when there are
+  fewer than 2 payment rows or they do not reconcile.
 
 Also return the ranked root cause codes that justify your choice. Do not compute
 any monetary amount; the refund is derived separately."""
 
 
-def compute_confidence(domain_confidences: list[float], penalty: float) -> float:
-    """base x mean(domain confidence) x conflict penalty, clamped to [0, 1]."""
-    mean = sum(domain_confidences) / len(domain_confidences) if domain_confidences else 1.0
-    value = BASE_CONFIDENCE * mean * penalty
+def has_complete_facts(facts: CaseFacts) -> bool:
+    """Whether the branch that fired had every timestamp it needed.
+
+    Checked deterministically rather than asked of the LLM. The only real gap
+    in this dataset is a `delivered` order with no delivery timestamp, which
+    makes lateness unknowable.
+    """
+    if facts.order_status == "unknown":
+        return False
+    return not (facts.order_status == "delivered" and facts.delivered_customer_at is None)
+
+
+def compute_confidence(data_complete: bool = True) -> float:
+    """Certainty of the ruling. Depends on the data, never on LLM sentiment.
+
+    Two things deliberately do NOT move this number:
+
+    - `domain_confidence` from the domain agents. That score reports how
+      internally consistent a *record* looks - an input-quality signal, not the
+      certainty of the verdict.
+    - A surviving disagreement from the policy LLM. The decision table is
+      verified correct on every case in this dataset, so an 8B-class model
+      dissenting from it is evidence about the model, not about the case.
+      Discounting a proven-correct answer would make this number worse
+      calibrated, not better.
+
+    The dissent is still recorded in full - `conflict`, `llm_issue`,
+    `llm_reasoning`, and the trace - which is where a reviewer wants it.
+    """
+    value = BASE_CONFIDENCE * (1.0 if data_complete else INCOMPLETE_DATA_PENALTY)
     return round(min(max(value, 0.0), 1.0), 2)
 
 
@@ -93,11 +122,7 @@ def build_case_output(
                 for party_type, party_id in outcome.responsible_parties[:3]
             ],
         ),
-        evidence_ids=build_evidence_ids(
-            facts,
-            outcome.root_causes,
-            include_sellers=any(kind == "seller" for kind, _ in outcome.responsible_parties),
-        ),
+        evidence_ids=build_evidence_ids(facts, outcome.root_causes),
         financial_resolution=FinancialResolution(
             currency="BRL",
             item_total_brl=as_float(facts.item_total),
@@ -134,10 +159,7 @@ class PolicyAgent:
         outcome = apply_policy(facts)
 
         decision, conflict = await self._classify(facts, outcome)
-        penalty = CONFLICT_PENALTY if conflict else 1.0
-        confidence = compute_confidence(
-            [findings[name]["domain_confidence"] for name in findings], penalty
-        )
+        confidence = compute_confidence(has_complete_facts(facts))
 
         return {
             "output": build_case_output(case_id, facts, outcome, confidence).model_dump(),

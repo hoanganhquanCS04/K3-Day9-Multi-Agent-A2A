@@ -10,8 +10,8 @@ code that decided it: `order` -> `item` -> `payment` -> `seller` -> `policy`.
 the seller on a carrier-caused delay or a canceled order would present it as
 evidence against a party the ruling does not blame.
 
-Priority when trimming to the cap: the order and the policy codes are kept
-unconditionally; item, payment, and seller IDs are dropped from the tail.
+Each kind carries its own sub-budget so the 10-ID cap cannot be breached:
+order(1) + item(3) + payment(3) + seller(2) + policy(1).
 """
 
 import re
@@ -29,6 +29,14 @@ EVIDENCE_PATTERN = re.compile(
 ENTITY_CAP = 5
 EVIDENCE_CAP = 10
 
+# Sub-budgets chosen so the total can never breach EVIDENCE_CAP:
+# order(1) + item(3) + payment(3) + seller(2) + policy(1) = 10.
+MAX_ITEM_EVIDENCE = 3
+MAX_PAYMENT_EVIDENCE = 3
+MAX_SELLER_EVIDENCE = 2
+
+SELLER_FAULT_CAUSE = "SELLER_HANDOFF_AFTER_LIMIT"
+
 
 def cap(values: list[str], limit: int = ENTITY_CAP) -> list[str]:
     """Truncate an entity list to its schema cap, preserving order."""
@@ -36,29 +44,29 @@ def cap(values: list[str], limit: int = ENTITY_CAP) -> list[str]:
 
 
 def build_evidence_ids(
-    facts: CaseFacts,
-    root_causes: list[str],
-    include_sellers: bool = False,
-    limit: int = EVIDENCE_CAP,
+    facts: CaseFacts, root_causes: list[str], limit: int = EVIDENCE_CAP
 ) -> list[str]:
-    head = [f"order:{facts.order_id}"]
+    ordered: list[str] = [f"order:{facts.order_id}"]
 
-    body: list[str] = [f"item:{key}" for key in facts.item_keys]
-    body.extend(f"payment:{key}" for key in facts.payment_keys)
-    if include_sellers:
-        body.extend(f"seller:{seller_id}" for seller_id in _dedup(facts.seller_ids))
+    ordered.extend(f"item:{key}" for key in facts.item_keys[:MAX_ITEM_EVIDENCE])
+    ordered.extend(f"payment:{key}" for key in facts.payment_keys[:MAX_PAYMENT_EVIDENCE])
 
-    tail = [f"policy:{code}" for code in root_causes]
+    # Only a blamed seller is evidence. On a carrier-caused delay, a canceled
+    # order, or a rejected claim the seller is not implicated, so naming it
+    # submits a party the ruling does not blame - a false positive.
+    if SELLER_FAULT_CAUSE in root_causes and facts.violating_seller_id:
+        ordered.append(f"seller:{facts.violating_seller_id}")
 
-    room = max(limit - len(head) - len(tail), 0)
-    return _dedup(head + body[:room] + tail)[:limit]
+    # The ruling rests on one policy code. Listing the runner-up conditions that
+    # happen to also hold would claim causes the verdict did not adopt.
+    if root_causes:
+        ordered.append(f"policy:{root_causes[0]}")
 
-
-def _dedup(values: list[str]) -> list[str]:
+    deduped: list[str] = []
     seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        if value not in seen:
-            seen.add(value)
-            result.append(value)
-    return result
+    for evidence_id in ordered:
+        if evidence_id not in seen:
+            seen.add(evidence_id)
+            deduped.append(evidence_id)
+
+    return deduped[:limit]
