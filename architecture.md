@@ -6,13 +6,14 @@ This repository implements a hybrid multi-agent pipeline for the Day 09 Olist
 e-commerce dispute resolution task. Each input case contains a
 `claimed_order_id`. The pipeline retrieves the related order, item, seller, and
 payment rows from the Olist CSV files, applies `EC_POLICY_V1` in priority order,
-asks `gpt-4o-mini` to review the candidate decision, reconciles any proposed
-patch against deterministic facts, verifies the result, and writes one JSON
+composes canonical evidence from source-row provenance, asks `gpt-4o-mini` to
+audit the candidate field by field, verifies the result, and writes one JSON
 output file per input case.
 
-The policy decision remains auditable: GPT-4o mini can only suggest a review
-patch. A reconciliation gate accepts that patch only when the proposed issue is
-supported by computed CSV facts and is the highest-priority supported rule.
+The policy decision remains reproducible: GPT-4o mini is an independent critic
+and never mutates the submitted output. Its structured audit is recorded in the
+trace. All final values are selected from CSV facts and deterministic policy
+mappings.
 
 ## Agents
 
@@ -90,7 +91,7 @@ Responsibilities:
 - Computes the recommended refund.
 - Selects the resolution action.
 
-### LLM Review Agent
+### LLM Critic Agent
 
 File: `src/llm_reviewer.py`
 
@@ -100,11 +101,20 @@ Provider/model:
 
 Responsibilities:
 
-- Reviews the candidate output against `EC_POLICY_V1`.
-- Uses only the provided case, compact evidence bundle, computed facts, and
-  candidate output.
-- Returns JSON with `KEEP` or `PATCH`.
-- Does not write final output directly.
+- Receives the computed rule-support matrix, candidate output, and canonical
+  evidence list.
+- Audits assessment, entities, root cause, evidence, financials, and actions.
+- Returns strict structured JSON with `ACCEPT` or `REVIEW` plus field checks.
+- Cannot propose or write replacement IDs, amounts, issues, parties, or actions.
+
+### Evidence Composer Agent
+
+File: `src/evidence.py`
+
+- Builds evidence from row-level provenance supplied by the domain agents.
+- Uses the canonical order `order -> item -> payment -> seller -> policy`.
+- Preserves every source row used by the official cases within the ten-ID limit.
+- Prevents issue-specific truncation from silently dropping financial evidence.
 
 ### Reconciliation Agent
 
@@ -112,11 +122,9 @@ File: `src/reconciler.py`
 
 Responsibilities:
 
-- Validates any LLM patch against deterministic facts.
-- Rejects unsupported issue changes.
-- Rejects patches that violate policy priority.
-- Normalizes accepted decisions so cause, action, refund, and responsible party
-  stay consistent with the rule table.
+- Keeps the deterministic candidate as the final decision.
+- Records whether the Critic requested human review.
+- Explicitly records that no LLM value was applied to the output.
 
 ### Verifier Agent
 
@@ -129,9 +137,12 @@ Responsibilities:
 - Checks confidence range.
 - Enforces entity, cause, party, evidence, and action count limits.
 - Checks evidence ID format.
-- Ensures the selected policy evidence ID is present.
+- Checks each evidence ID exists in the retrieved CSV bundle.
+- Requires the complete canonical evidence sequence.
+- Checks affected entities against the source rows.
 - Checks issue/cause/action mapping.
-- Checks refund amount against computed facts.
+- Checks selected policy priority, responsible party, and refund amount against
+  computed facts.
 
 ## Handoff Flow
 
@@ -143,7 +154,8 @@ input/EC_xxx.json
   -> Payment Agent
   -> Delivery Agent
   -> Policy Agent
-  -> LLM Review Agent
+  -> Evidence Composer Agent
+  -> LLM Critic Agent
   -> Reconciliation Agent
   -> OutputBuilder
   -> Verifier Agent
@@ -151,8 +163,8 @@ input/EC_xxx.json
   -> logging/trace.jsonl
 ```
 
-The handoff artifact is structured data, not free-form text. This keeps the
-pipeline reproducible and makes every decision inspectable.
+The handoff artifact is structured data with source provenance, not free-form
+text. This keeps the pipeline reproducible and makes every decision inspectable.
 
 ## Evidence IDs
 

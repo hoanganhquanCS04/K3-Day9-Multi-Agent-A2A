@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from src.utils import as_float, first_n_unique, money, parse_olist_datetime
+from src.evidence import item_evidence_ids, payment_evidence_ids, seller_evidence_ids
+from src.utils import as_decimal, first_n_unique, money, parse_olist_datetime
 
 
 class CoordinatorAgent:
@@ -25,8 +26,8 @@ class OrderSellerAgent:
         order = bundle["order"]
         items = bundle["items"]
 
-        item_total = money(sum(as_float(row.get("price")) for row in items))
-        freight_total = money(sum(as_float(row.get("freight_value")) for row in items))
+        item_total = money(sum((as_decimal(row.get("price")) for row in items), start=as_decimal(0)))
+        freight_total = money(sum((as_decimal(row.get("freight_value")) for row in items), start=as_decimal(0)))
         seller_ids = first_n_unique([row.get("seller_id", "") for row in items], 5)
         item_ids = [
             f"{row['order_id']}:{int(float(row['order_item_id']))}"
@@ -40,6 +41,11 @@ class OrderSellerAgent:
             "freight_total_brl": freight_total,
             "seller_ids": seller_ids,
             "item_ids": item_ids,
+            "source_evidence_ids": [
+                f"order:{order['order_id']}" if order else "",
+                *item_evidence_ids(items),
+                *seller_evidence_ids(items),
+            ],
         }
 
 
@@ -48,7 +54,7 @@ class PaymentAgent:
 
     def analyze(self, bundle: dict) -> dict:
         payments = bundle["payments"]
-        payment_total = money(sum(as_float(row.get("payment_value")) for row in payments))
+        payment_total = money(sum((as_decimal(row.get("payment_value")) for row in payments), start=as_decimal(0)))
         payment_ids = [
             f"{row['order_id']}:{int(float(row['payment_sequential']))}"
             for row in payments[:5]
@@ -57,6 +63,7 @@ class PaymentAgent:
             "payment_total_brl": payment_total,
             "payment_count": len(payments),
             "payment_ids": payment_ids,
+            "source_evidence_ids": payment_evidence_ids(payments),
         }
 
 
@@ -91,4 +98,12 @@ class DeliveryAgent:
             "seller_handoff_late": seller_handoff_late,
             "late_seller_ids": first_n_unique(late_seller_ids, 5),
             "late_item_ids": first_n_unique(late_item_ids, 5),
+            "source_evidence_ids": first_n_unique(
+                [
+                    f"order:{order['order_id']}" if order else "",
+                    *[f"item:{item_id}" for item_id in late_item_ids],
+                    *[f"seller:{seller_id}" for seller_id in late_seller_ids],
+                ],
+                10,
+            ),
         }

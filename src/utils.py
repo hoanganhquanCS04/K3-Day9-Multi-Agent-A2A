@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 
-def money(value: float) -> float:
-    return round(float(value) + 1e-9, 2)
+MONEY_QUANTUM = Decimal("0.01")
+
+
+def money(value: object) -> float:
+    return float(as_decimal(value).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP))
+
+
+def as_decimal(value: object) -> Decimal:
+    if value is None or value == "":
+        return Decimal("0")
+    return Decimal(str(value))
 
 
 def as_float(value: object) -> float:
-    if value is None or value == "":
-        return 0.0
-    return float(value)
+    return float(as_decimal(value))
 
 
 def parse_olist_datetime(value: object) -> datetime | None:

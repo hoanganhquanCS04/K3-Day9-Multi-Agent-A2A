@@ -1,10 +1,10 @@
 {
   "model": "gpt-4o-mini",
   "parameter_size": "not_disclosed_by_provider",
-  "framework": "python-stdlib hybrid rule-engine + OpenAI review agent",
+  "framework": "python-stdlib multi-agent pipeline + OpenAI critic agent",
   "runtime": "local Python 3.11",
   "policy_version": "EC_POLICY_V1",
   "provider": "OpenAI",
-  "llm_role": "review_and_patch_suggestions_only",
-  "generated_at": "2026-08-05T03:24:24.508381+00:00"
+  "llm_role": "field_level_audit_only_no_direct_output_mutation",
+  "generated_at": "2026-08-05T03:45:17.811183+00:00"
 }

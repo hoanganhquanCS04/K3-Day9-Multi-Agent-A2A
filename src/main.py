@@ -7,6 +7,7 @@ from pathlib import Path
 from src.agents import CoordinatorAgent, DeliveryAgent, OrderSellerAgent, PaymentAgent
 from src.config import load_dotenv, openai_api_key, openai_model
 from src.data_loader import OlistDataStore
+from src.evidence import EvidenceComposerAgent
 from src.llm_reviewer import LLMReviewAgent
 from src.output_builder import OutputBuilder
 from src.policy import PolicyAgent
@@ -35,13 +36,15 @@ def main() -> None:
     payment_agent = PaymentAgent()
     delivery_agent = DeliveryAgent()
     policy_agent = PolicyAgent()
+    evidence_agent = EvidenceComposerAgent()
     llm_agent = LLMReviewAgent(openai_api_key(), openai_model())
     reconciliation_agent = ReconciliationAgent()
     verifier = VerifierAgent()
     output_builder = OutputBuilder()
 
     trace_path = LOGGING_DIR / "trace.jsonl"
-    with trace_path.open("w", encoding="utf-8") as trace:
+    trace_temp_path = LOGGING_DIR / "trace.jsonl.tmp"
+    with trace_temp_path.open("w", encoding="utf-8") as trace:
         for input_path in sorted(INPUT_DIR.glob("EC_*.json")):
             with input_path.open("r", encoding="utf-8") as handle:
                 case = json.load(handle)
@@ -55,6 +58,7 @@ def main() -> None:
             payment_analysis = payment_agent.analyze(bundle)
             delivery_analysis = delivery_agent.analyze(bundle)
             decision = policy_agent.resolve(order_analysis, payment_analysis, delivery_analysis)
+            evidence_ids = evidence_agent.compose(bundle, decision["cause_code"])
             candidate_output = output_builder.build(
                 case_info,
                 bundle,
@@ -62,29 +66,29 @@ def main() -> None:
                 delivery_analysis,
                 payment_analysis,
                 decision,
+                evidence_ids,
             )
             facts = {
                 "order_analysis": order_analysis,
                 "payment_analysis": payment_analysis,
                 "delivery_analysis": delivery_analysis,
+                "rule_evaluation": decision["rule_evaluation"],
             }
-            verifier.verify(candidate_output, facts)
+            verifier.verify(candidate_output, facts, bundle)
 
             llm_review = llm_agent.review(
-                case,
-                bundle,
                 order_analysis,
                 payment_analysis,
                 delivery_analysis,
                 candidate_output,
+                decision["rule_evaluation"],
+                evidence_ids,
             )
             final_decision, reconciliation = reconciliation_agent.reconcile(
                 decision,
                 llm_review,
-                order_analysis,
-                payment_analysis,
-                delivery_analysis,
             )
+            final_evidence_ids = evidence_agent.compose(bundle, final_decision["cause_code"])
             output = output_builder.build(
                 case_info,
                 bundle,
@@ -92,8 +96,9 @@ def main() -> None:
                 delivery_analysis,
                 payment_analysis,
                 final_decision,
+                final_evidence_ids,
             )
-            verifier.verify(output, facts)
+            verifier.verify(output, facts, bundle)
 
             output_path = OUTPUT_DIR / input_path.name
             with output_path.open("w", encoding="utf-8") as handle:
@@ -109,14 +114,19 @@ def main() -> None:
                     payment_agent.name,
                     delivery_agent.name,
                     policy_agent.name,
+                    evidence_agent.name,
                     llm_agent.name,
                     reconciliation_agent.name,
                     verifier.name,
                 ],
+                "rule_evaluation": decision["rule_evaluation"],
                 "deterministic_issue": decision["primary_issue"],
                 "llm_verdict": llm_review["verdict"],
                 "llm_reason": llm_review["reason"],
-                "patch_accepted": reconciliation["patch_accepted"],
+                "llm_field_checks": llm_review["field_checks"],
+                "llm_evidence_issues": llm_review["evidence_issues"],
+                "llm_output_applied": reconciliation["llm_output_applied"],
+                "review_required": reconciliation["review_required"],
                 "reconciliation_reason": reconciliation["reason"],
                 "primary_issue": final_decision["primary_issue"],
                 "case_status": final_decision["case_status"],
@@ -124,14 +134,16 @@ def main() -> None:
                 "status": "success",
             }, ensure_ascii=False) + "\n")
 
+    trace_temp_path.replace(trace_path)
+
     metadata = {
         "model": openai_model(),
         "parameter_size": "not_disclosed_by_provider",
-        "framework": "python-stdlib hybrid rule-engine + OpenAI review agent",
+        "framework": "python-stdlib multi-agent pipeline + OpenAI critic agent",
         "runtime": "local Python 3.11",
         "policy_version": "EC_POLICY_V1",
         "provider": "OpenAI",
-        "llm_role": "review_and_patch_suggestions_only",
+        "llm_role": "field_level_audit_only_no_direct_output_mutation",
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     with (LOGGING_DIR / "metadata.json").open("w", encoding="utf-8") as handle:

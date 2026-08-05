@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 
+from src.evidence import EvidenceComposerAgent, evidence_catalog
 from src.policy import payment_reconciled
+from src.utils import first_n_unique
 
 
 class VerifierAgent:
@@ -27,7 +29,12 @@ class VerifierAgent:
         "unsupported_late_claim": ("DELIVERY_WITHIN_ESTIMATE", "no_action", ["reject_late_refund"]),
     }
 
-    def verify(self, output: dict, facts: dict | None = None) -> None:
+    def verify(
+        self,
+        output: dict,
+        facts: dict | None = None,
+        bundle: dict | None = None,
+    ) -> None:
         required = {
             "case_id",
             "assessment",
@@ -73,6 +80,11 @@ class VerifierAgent:
 
         if facts:
             self._verify_financial_policy(output, facts)
+            self._verify_selected_rule(output, facts)
+            self._verify_responsible_parties(output, facts)
+        if bundle:
+            self._verify_entities(output, bundle)
+            self._verify_evidence(output, bundle)
 
     @staticmethod
     def _valid_evidence_id(evidence_id: str) -> bool:
@@ -123,3 +135,58 @@ class VerifierAgent:
                 raise ValueError("valid_split_payment requires multiple payment rows")
             if not payment_reconciled(item_total, freight_total, payment_total):
                 raise ValueError("valid_split_payment requires reconciled payment total")
+
+    @staticmethod
+    def _verify_selected_rule(output: dict, facts: dict) -> None:
+        selected_issue = facts["rule_evaluation"]["selected_issue"]
+        actual_issue = output["assessment"]["primary_issue"]
+        if actual_issue != selected_issue:
+            raise ValueError(f"issue {actual_issue} does not match selected rule {selected_issue}")
+
+    @staticmethod
+    def _verify_responsible_parties(output: dict, facts: dict) -> None:
+        issue = output["assessment"]["primary_issue"]
+        actual = output["root_cause_analysis"]["responsible_parties"]
+        if issue in {"canceled_order_paid", "unavailable_order_paid"}:
+            expected = [{"party_type": "platform", "party_id": "OLIST_PLATFORM"}]
+        elif issue == "late_delivery_seller":
+            seller_ids = facts["delivery_analysis"]["late_seller_ids"] or facts["order_analysis"]["seller_ids"]
+            expected = [{"party_type": "seller", "party_id": seller_ids[0]}]
+        elif issue == "late_delivery_logistics":
+            expected = [{"party_type": "logistics_provider", "party_id": "LOGISTICS_PROVIDER"}]
+        else:
+            expected = []
+        if actual != expected:
+            raise ValueError(f"responsible parties do not match issue {issue}")
+
+    @staticmethod
+    def _verify_entities(output: dict, bundle: dict) -> None:
+        order = bundle["order"] or {}
+        items = bundle["items"]
+        payments = bundle["payments"]
+        expected = {
+            "order_ids": [order["order_id"]] if order else [],
+            "item_ids": [
+                f"{row['order_id']}:{int(float(row['order_item_id']))}"
+                for row in items[:5]
+            ],
+            "seller_ids": first_n_unique([row.get("seller_id", "") for row in items], 5),
+            "payment_ids": [
+                f"{row['order_id']}:{int(float(row['payment_sequential']))}"
+                for row in payments[:5]
+            ],
+        }
+        if output["affected_entities"] != expected:
+            raise ValueError("affected entities do not match source rows")
+
+    @staticmethod
+    def _verify_evidence(output: dict, bundle: dict) -> None:
+        cause_code = output["root_cause_analysis"]["ranked_causes"][0]["cause_code"]
+        expected = EvidenceComposerAgent().compose(bundle, cause_code)
+        if output["evidence_ids"] != expected:
+            raise ValueError("evidence IDs are incomplete or not in canonical order")
+
+        catalog = evidence_catalog(bundle, cause_code)
+        unsupported = set(output["evidence_ids"]) - catalog
+        if unsupported:
+            raise ValueError(f"evidence IDs do not exist in source data: {sorted(unsupported)}")

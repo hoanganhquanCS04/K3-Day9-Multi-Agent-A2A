@@ -6,22 +6,78 @@ import urllib.error
 import urllib.request
 
 
-SYSTEM_PROMPT = """You are a strict policy review agent for EC_POLICY_V1.
-Use only the provided evidence and computed facts. Do not invent IDs, dates,
-payments, refunds, parties, actions, or evidence.
+SYSTEM_PROMPT = """You are the independent contract-checking Critic Agent for
+EC_POLICY_V1. Audit the supplied candidate field by field. The deterministic
+agents have already evaluated every policy rule and produced the authoritative
+audit contract from CSV source rows.
 
-Policy priority:
-1. canceled_order_paid: order_status=canceled and payment_total>0.
-2. unavailable_order_paid: order_status=unavailable and payment_total>0.
-3. late_delivery_seller: delivered after estimate and carrier handoff after seller shipping_limit_date.
-4. late_delivery_logistics: delivered after estimate and carrier handoff not after shipping_limit_date.
-5. valid_split_payment: at least two payment rows and payment_total reconciles with item_total+freight_total within 0.10 BRL.
-6. unsupported_late_claim: delivered within estimate and payment reconciles.
+Important label semantics:
+- unsupported_late_claim means the customer's late-delivery claim is unsupported
+  because delivery was within the estimate; it is a valid no-action decision.
+- valid_split_payment has higher priority than unsupported_late_claim.
 
-Return JSON only. First determine the highest-priority supported issue from the
-computed facts. Return KEEP when the candidate primary_issue is that same
-highest-priority issue. Return PATCH only when the candidate primary_issue is
-not the highest-priority supported issue."""
+This is an exact contract comparison, not a request for policy advice:
+- Treat audit_contract as authoritative.
+- A false value in supported_rules is normal and is not a contradiction.
+- Ignore every lower-priority rule after selected_issue.
+- Do not reinterpret labels or customer intent.
+- If candidate_output equals audit_contract.expected_output field by field,
+  every field check must be PASS and verdict must be ACCEPT.
+
+Never invent or propose IDs, amounts, dates, parties, issues, or actions. Return
+REVIEW only for a concrete mismatch between candidate_output and audit_contract,
+and identify that mismatch without proposing replacement output."""
+
+
+AUDIT_SCHEMA = {
+    "name": "ec_policy_audit",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["ACCEPT", "REVIEW"]},
+            "reason": {"type": "string"},
+            "field_checks": {
+                "type": "object",
+                "properties": {
+                    "assessment": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                    "affected_entities": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                    "root_cause": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                    "evidence": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                    "financial": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                    "actions": {"type": "string", "enum": ["PASS", "REVIEW"]},
+                },
+                "required": [
+                    "assessment",
+                    "affected_entities",
+                    "root_cause",
+                    "evidence",
+                    "financial",
+                    "actions",
+                ],
+                "additionalProperties": False,
+            },
+            "evidence_issues": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": ["MISSING", "UNSUPPORTED", "ORDERING"],
+                        },
+                        "evidence_id": {"type": "string"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["kind", "evidence_id", "reason"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["verdict", "reason", "field_checks", "evidence_issues"],
+        "additionalProperties": False,
+    },
+}
 
 
 class LLMReviewAgent:
@@ -33,60 +89,44 @@ class LLMReviewAgent:
 
     def review(
         self,
-        case: dict,
-        bundle: dict,
         order_analysis: dict,
         payment_analysis: dict,
         delivery_analysis: dict,
         candidate_output: dict,
+        rule_evaluation: dict,
+        expected_evidence_ids: list[str],
     ) -> dict:
         if not self.api_key:
             return {
                 "verdict": "SKIP",
                 "reason": "OPENAI_API_KEY is not configured",
-                "patch": None,
+                "field_checks": {},
+                "evidence_issues": [],
                 "raw_response": None,
             }
 
         payload = {
             "model": self.model,
             "temperature": 0,
-            "response_format": {"type": "json_object"},
+            "seed": 42,
+            "response_format": {"type": "json_schema", "json_schema": AUDIT_SCHEMA},
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
                     "role": "user",
                     "content": json.dumps(
                         {
-                            "task": "Review the candidate output for EC_POLICY_V1.",
-                            "allowed_response_schema": {
-                                "verdict": "KEEP or PATCH",
-                                "reason": "short reason",
-                                "patch": {
-                                    "primary_issue": "enum or null",
-                                    "case_status": "action_required or no_action",
-                                    "cause_code": "root cause code",
-                                    "responsible_parties": [],
-                                    "recommended_refund_brl": 0.0,
-                                    "resolution_actions": [],
-                                    "confidence": 0.0,
-                                },
-                            },
-                            "case": {
-                                "case_id": case.get("case_id"),
-                                "customer_message": case.get("customer_request", {}).get("message", ""),
-                                "claimed_order_id": case.get("customer_request", {}).get("claimed_order_id", ""),
-                            },
-                            "evidence": self._compact_bundle(bundle),
+                            "task": "Audit the candidate output for EC_POLICY_V1.",
                             "computed_facts": {
                                 "order_analysis": order_analysis,
                                 "payment_analysis": payment_analysis,
                                 "delivery_analysis": delivery_analysis,
                             },
-                            "important_instruction": (
-                                "If multiple issues appear possible, choose the earliest one in the policy priority list. "
-                                "For example, if valid_split_payment is supported, do not patch to unsupported_late_claim."
-                            ),
+                            "audit_contract": {
+                                "rule_evaluation": rule_evaluation,
+                                "expected_evidence_ids": expected_evidence_ids,
+                                "expected_output": candidate_output,
+                            },
                             "candidate_output": candidate_output,
                         },
                         ensure_ascii=False,
@@ -110,54 +150,33 @@ class LLMReviewAgent:
                 result = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
-            return {"verdict": "ERROR", "reason": f"HTTP {exc.code}: {body}", "patch": None, "raw_response": None}
+            return self._error(f"HTTP {exc.code}: {body}")
         except Exception as exc:
-            return {"verdict": "ERROR", "reason": str(exc), "patch": None, "raw_response": None}
+            return self._error(str(exc))
 
         content = result["choices"][0]["message"]["content"]
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError:
-            return {"verdict": "ERROR", "reason": "Model returned non-JSON content", "patch": None, "raw_response": content}
+            return self._error("Model returned non-JSON content", content)
 
         verdict = str(parsed.get("verdict", "")).upper()
-        if verdict not in {"KEEP", "PATCH"}:
+        if verdict not in {"ACCEPT", "REVIEW"}:
             verdict = "ERROR"
         return {
             "verdict": verdict,
             "reason": parsed.get("reason", ""),
-            "patch": parsed.get("patch"),
+            "field_checks": parsed.get("field_checks", {}),
+            "evidence_issues": parsed.get("evidence_issues", []),
             "raw_response": parsed,
         }
 
     @staticmethod
-    def _compact_bundle(bundle: dict) -> dict:
-        order = bundle["order"] or {}
+    def _error(reason: str, raw_response: object = None) -> dict:
         return {
-            "order": {
-                "order_id": order.get("order_id"),
-                "order_status": order.get("order_status"),
-                "order_delivered_carrier_date": order.get("order_delivered_carrier_date"),
-                "order_delivered_customer_date": order.get("order_delivered_customer_date"),
-                "order_estimated_delivery_date": order.get("order_estimated_delivery_date"),
-            },
-            "items": [
-                {
-                    "order_item_id": row.get("order_item_id"),
-                    "seller_id": row.get("seller_id"),
-                    "shipping_limit_date": row.get("shipping_limit_date"),
-                    "price": row.get("price"),
-                    "freight_value": row.get("freight_value"),
-                }
-                for row in bundle["items"]
-            ],
-            "payments": [
-                {
-                    "payment_sequential": row.get("payment_sequential"),
-                    "payment_type": row.get("payment_type"),
-                    "payment_installments": row.get("payment_installments"),
-                    "payment_value": row.get("payment_value"),
-                }
-                for row in bundle["payments"]
-            ],
+            "verdict": "ERROR",
+            "reason": reason,
+            "field_checks": {},
+            "evidence_issues": [],
+            "raw_response": raw_response,
         }
