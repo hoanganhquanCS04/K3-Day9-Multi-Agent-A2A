@@ -36,28 +36,29 @@ def cap(values: list[str], limit: int = ENTITY_CAP) -> list[str]:
 
 
 def build_evidence_ids(
-    facts: CaseFacts, root_causes: list[str], limit: int = EVIDENCE_CAP
+    facts: CaseFacts,
+    root_causes: list[str],
+    include_sellers: bool = False,
+    limit: int = EVIDENCE_CAP,
 ) -> list[str]:
-    ordered: list[str] = [f"order:{facts.order_id}"]
-    if root_causes:
-        ordered.append(f"policy:{root_causes[0]}")
+    head = [f"order:{facts.order_id}"]
 
-    ordered.extend(f"payment:{key}" for key in facts.payment_keys)
-    ordered.extend(f"item:{key}" for key in facts.item_keys)
+    body: list[str] = [f"item:{key}" for key in facts.item_keys]
+    body.extend(f"payment:{key}" for key in facts.payment_keys)
+    if include_sellers:
+        body.extend(f"seller:{seller_id}" for seller_id in _dedup(facts.seller_ids))
 
-    seen_sellers: set[str] = set()
-    for seller_id in facts.seller_ids:
-        if seller_id not in seen_sellers:
-            seen_sellers.add(seller_id)
-            ordered.append(f"seller:{seller_id}")
+    tail = [f"policy:{code}" for code in root_causes]
 
-    ordered.extend(f"policy:{code}" for code in root_causes[1:])
+    room = max(limit - len(head) - len(tail), 0)
+    return _dedup(head + body[:room] + tail)[:limit]
 
-    deduped: list[str] = []
+
+def _dedup(values: list[str]) -> list[str]:
     seen: set[str] = set()
-    for evidence_id in ordered:
-        if evidence_id not in seen:
-            seen.add(evidence_id)
-            deduped.append(evidence_id)
-
-    return deduped[:limit]
+    result: list[str] = []
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result

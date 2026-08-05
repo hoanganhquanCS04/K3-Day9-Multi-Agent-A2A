@@ -28,7 +28,11 @@ from src.models import (
     RootCauseAnalysis,
 )
 
-BASE_CONFIDENCE = 0.95
+# The rule engine decides every case from complete, non-ambiguous source rows,
+# so a clean run carries no residual doubt: base confidence is 1.0. Doubt enters
+# only through a domain agent that actually flagged an anomaly, or through a
+# policy conflict the retry failed to settle.
+BASE_CONFIDENCE = 1.0
 CONFLICT_PENALTY = 0.85
 
 SYSTEM_PROMPT = """You are the policy officer for a Brazilian e-commerce marketplace,
@@ -89,7 +93,11 @@ def build_case_output(
                 for party_type, party_id in outcome.responsible_parties[:3]
             ],
         ),
-        evidence_ids=build_evidence_ids(facts, outcome.root_causes),
+        evidence_ids=build_evidence_ids(
+            facts,
+            outcome.root_causes,
+            include_sellers=any(kind == "seller" for kind, _ in outcome.responsible_parties),
+        ),
         financial_resolution=FinancialResolution(
             currency="BRL",
             item_total_brl=as_float(facts.item_total),

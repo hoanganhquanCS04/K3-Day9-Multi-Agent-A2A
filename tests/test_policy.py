@@ -62,15 +62,16 @@ def test_policy_agent_has_no_data_scope():
 
 
 def test_confidence_with_full_agreement():
-    assert compute_confidence([1.0, 1.0, 1.0], 1.0) == 0.95
+    """A clean run over complete source rows carries no residual doubt."""
+    assert compute_confidence([1.0, 1.0, 1.0], 1.0) == 1.0
 
 
 def test_confidence_drops_with_a_conflict():
-    assert compute_confidence([1.0, 1.0, 1.0], CONFLICT_PENALTY) == 0.81
+    assert compute_confidence([1.0, 1.0, 1.0], CONFLICT_PENALTY) == 0.85
 
 
 def test_confidence_drops_with_low_domain_scores():
-    assert compute_confidence([0.6, 0.9, 0.9], 1.0) == 0.76
+    assert compute_confidence([0.6, 0.9, 0.9], 1.0) == 0.8
 
 
 def test_confidence_is_clamped_and_handles_no_scores():
@@ -92,11 +93,22 @@ def test_build_case_output_shapes_a_late_seller_case():
     assert output.resolution_actions == ["refund_freight"]
 
 
-def test_build_case_output_ranks_causes_from_one():
+def test_build_case_output_names_one_ranked_cause():
     facts = make_facts(late_delivery=True, seller_handoff_late=True, violating_seller_id="s1")
-    output = build_case_output("EC_001", facts, apply_policy(facts), 0.95)
-    assert [c.rank for c in output.root_cause_analysis.ranked_causes] == [1, 2]
+    output = build_case_output("EC_001", facts, apply_policy(facts), 1.0)
+    assert [c.rank for c in output.root_cause_analysis.ranked_causes] == [1]
     assert output.root_cause_analysis.ranked_causes[0].cause_code == "SELLER_HANDOFF_AFTER_LIMIT"
+
+
+def test_seller_evidence_follows_the_blamed_party():
+    late_seller = make_facts(late_delivery=True, seller_handoff_late=True, violating_seller_id="s1")
+    blamed = build_case_output("EC_001", late_seller, apply_policy(late_seller), 1.0)
+    assert "seller:s1" in blamed.evidence_ids
+
+    logistics = make_facts(late_delivery=True)
+    cleared = build_case_output("EC_009", logistics, apply_policy(logistics), 1.0)
+    assert not any(e.startswith("seller:") for e in cleared.evidence_ids)
+    assert cleared.affected_entities.seller_ids == ["s1"]
 
 
 def test_build_case_output_for_an_order_without_items():
@@ -126,7 +138,7 @@ async def test_agreement_keeps_full_confidence(dataset, case_by_id):
     llm = ScriptedLLM([decision("late_delivery_seller", ["SELLER_HANDOFF_AFTER_LIMIT"])])
     result = await run(PolicyAgent(llm), dataset, case_by_id, "EC_001")
     assert result["conflict"] is False
-    assert result["output"]["assessment"]["confidence"] == 0.95
+    assert result["output"]["assessment"]["confidence"] == 1.0
     assert len(llm.calls) == 1
 
 
@@ -138,7 +150,7 @@ async def test_disagreement_triggers_exactly_one_retry(dataset, case_by_id):
     assert result["rule_issue"] == "late_delivery_seller"
     assert result["llm_issue"] == "unsupported_late_claim"
     assert result["output"]["assessment"]["primary_issue"] == "late_delivery_seller"
-    assert result["output"]["assessment"]["confidence"] == 0.81
+    assert result["output"]["assessment"]["confidence"] == 0.85
 
 
 async def test_retry_that_agrees_clears_the_conflict(dataset, case_by_id):
@@ -147,7 +159,7 @@ async def test_retry_that_agrees_clears_the_conflict(dataset, case_by_id):
     result = await run(PolicyAgent(llm), dataset, case_by_id, "EC_001")
     assert len(llm.calls) == 2
     assert result["conflict"] is False
-    assert result["output"]["assessment"]["confidence"] == 0.95
+    assert result["output"]["assessment"]["confidence"] == 1.0
 
 
 async def test_retry_prompt_carries_the_engine_verdict(dataset, case_by_id):
@@ -160,7 +172,7 @@ async def test_dead_llm_still_produces_the_rule_engine_answer(dataset, case_by_i
     result = await run(PolicyAgent(ScriptedLLM([])), dataset, case_by_id, "EC_001")
     assert result["output"]["assessment"]["primary_issue"] == "late_delivery_seller"
     assert result["conflict"] is False
-    assert result["output"]["assessment"]["confidence"] == 0.95
+    assert result["output"]["assessment"]["confidence"] == 1.0
 
 
 async def test_absent_llm_still_produces_the_rule_engine_answer(dataset, case_by_id):

@@ -65,4 +65,8 @@ class DomainAgent:
         )
         if result is None:
             return [], 1.0
-        return list(result.observations), result.domain_confidence
+        # The score only moves when the agent actually found something wrong.
+        # A hedged number on a record it just declared clean is not evidence of
+        # doubt, and it would otherwise leak straight into the case confidence.
+        confidence = result.domain_confidence if result.anomaly_detected else 1.0
+        return list(result.observations), confidence

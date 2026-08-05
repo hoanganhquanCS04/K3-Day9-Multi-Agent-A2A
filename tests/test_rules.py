@@ -84,7 +84,7 @@ def test_late_with_seller_handoff_refunds_freight():
     )
     assert outcome.primary_issue == "late_delivery_seller"
     assert outcome.case_status == "action_required"
-    assert outcome.root_causes == ["SELLER_HANDOFF_AFTER_LIMIT", "CARRIER_DELIVERED_AFTER_ESTIMATE"]
+    assert outcome.root_causes == ["SELLER_HANDOFF_AFTER_LIMIT"]
     assert outcome.responsible_parties == [("seller", "s1")]
     assert outcome.refund == to_money("10.00")
     assert outcome.actions == ["refund_freight"]
@@ -150,6 +150,19 @@ def test_split_payment_needs_at_least_two_rows():
 def test_unreconciled_split_payment_is_not_valid_split():
     outcome = apply_policy(facts(payment_count=2, payment_reconciled=False))
     assert outcome.primary_issue == "unsupported_late_claim"
+
+
+def test_every_branch_names_exactly_one_cause():
+    """A ruling blames one thing; extra codes read as evidence against parties it clears."""
+    for overrides in (
+        dict(order_status="canceled", payment_total=to_money("10.00")),
+        dict(order_status="unavailable", payment_total=to_money("10.00")),
+        dict(late_delivery=True, seller_handoff_late=True, violating_seller_id="s1"),
+        dict(late_delivery=True),
+        dict(payment_count=2, payment_reconciled=True),
+        dict(),
+    ):
+        assert len(apply_policy(facts(**overrides)).root_causes) == 1
 
 
 def test_ranked_causes_never_exceed_three():
