@@ -2,15 +2,17 @@
 
 ## Overview
 
-This repository implements a deterministic multi-agent pipeline for the Day 09
-Olist e-commerce dispute resolution task. Each input case contains a
+This repository implements a hybrid multi-agent pipeline for the Day 09 Olist
+e-commerce dispute resolution task. Each input case contains a
 `claimed_order_id`. The pipeline retrieves the related order, item, seller, and
 payment rows from the Olist CSV files, applies `EC_POLICY_V1` in priority order,
-verifies the result, and writes one JSON output file per input case.
+asks `gpt-4o-mini` to review the candidate decision, reconciles any proposed
+patch against deterministic facts, verifies the result, and writes one JSON
+output file per input case.
 
-The system does not use a generative LLM for classification. The policy is
-implemented as auditable Python rules so every decision can be traced back to
-CSV evidence.
+The policy decision remains auditable: GPT-4o mini can only suggest a review
+patch. A reconciliation gate accepts that patch only when the proposed issue is
+supported by computed CSV facts and is the highest-priority supported rule.
 
 ## Agents
 
@@ -88,6 +90,34 @@ Responsibilities:
 - Computes the recommended refund.
 - Selects the resolution action.
 
+### LLM Review Agent
+
+File: `src/llm_reviewer.py`
+
+Provider/model:
+
+- OpenAI `gpt-4o-mini`
+
+Responsibilities:
+
+- Reviews the candidate output against `EC_POLICY_V1`.
+- Uses only the provided case, compact evidence bundle, computed facts, and
+  candidate output.
+- Returns JSON with `KEEP` or `PATCH`.
+- Does not write final output directly.
+
+### Reconciliation Agent
+
+File: `src/reconciler.py`
+
+Responsibilities:
+
+- Validates any LLM patch against deterministic facts.
+- Rejects unsupported issue changes.
+- Rejects patches that violate policy priority.
+- Normalizes accepted decisions so cause, action, refund, and responsible party
+  stay consistent with the rule table.
+
 ### Verifier Agent
 
 File: `src/verifier.py`
@@ -100,6 +130,8 @@ Responsibilities:
 - Enforces entity, cause, party, evidence, and action count limits.
 - Checks evidence ID format.
 - Ensures the selected policy evidence ID is present.
+- Checks issue/cause/action mapping.
+- Checks refund amount against computed facts.
 
 ## Handoff Flow
 
@@ -111,6 +143,8 @@ input/EC_xxx.json
   -> Payment Agent
   -> Delivery Agent
   -> Policy Agent
+  -> LLM Review Agent
+  -> Reconciliation Agent
   -> OutputBuilder
   -> Verifier Agent
   -> output/EC_xxx.json
@@ -137,7 +171,7 @@ the selected root cause is present.
 
 - `output/EC_001.json` to `output/EC_050.json`: final case decisions.
 - `logging/trace.jsonl`: one execution trace row per processed case.
-- `logging/metadata.json`: runtime and framework metadata.
+- `logging/metadata.json`: runtime, provider, model, and framework metadata.
 
 ## How to Run
 

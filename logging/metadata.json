@@ -1,8 +1,10 @@
 {
-  "model": "deterministic-rule-engine",
-  "parameter_size": "0B",
-  "framework": "python-stdlib multi-agent pipeline",
+  "model": "gpt-4o-mini",
+  "parameter_size": "not_disclosed_by_provider",
+  "framework": "python-stdlib hybrid rule-engine + OpenAI review agent",
   "runtime": "local Python 3.11",
   "policy_version": "EC_POLICY_V1",
-  "generated_at": "2026-08-05T03:04:50.232637+00:00"
+  "provider": "OpenAI",
+  "llm_role": "review_and_patch_suggestions_only",
+  "generated_at": "2026-08-05T03:24:24.508381+00:00"
 }

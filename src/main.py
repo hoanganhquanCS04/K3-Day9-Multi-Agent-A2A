@@ -5,9 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.agents import CoordinatorAgent, DeliveryAgent, OrderSellerAgent, PaymentAgent
+from src.config import load_dotenv, openai_api_key, openai_model
 from src.data_loader import OlistDataStore
+from src.llm_reviewer import LLMReviewAgent
 from src.output_builder import OutputBuilder
 from src.policy import PolicyAgent
+from src.reconciler import ReconciliationAgent
 from src.verifier import VerifierAgent
 
 
@@ -19,6 +22,7 @@ DATA_DIR = ROOT / "data"
 
 
 def main() -> None:
+    load_dotenv(ROOT / ".env")
     OUTPUT_DIR.mkdir(exist_ok=True)
     LOGGING_DIR.mkdir(exist_ok=True)
 
@@ -31,6 +35,8 @@ def main() -> None:
     payment_agent = PaymentAgent()
     delivery_agent = DeliveryAgent()
     policy_agent = PolicyAgent()
+    llm_agent = LLMReviewAgent(openai_api_key(), openai_model())
+    reconciliation_agent = ReconciliationAgent()
     verifier = VerifierAgent()
     output_builder = OutputBuilder()
 
@@ -49,14 +55,45 @@ def main() -> None:
             payment_analysis = payment_agent.analyze(bundle)
             delivery_analysis = delivery_agent.analyze(bundle)
             decision = policy_agent.resolve(order_analysis, payment_analysis, delivery_analysis)
+            candidate_output = output_builder.build(
+                case_info,
+                bundle,
+                order_analysis,
+                delivery_analysis,
+                payment_analysis,
+                decision,
+            )
+            facts = {
+                "order_analysis": order_analysis,
+                "payment_analysis": payment_analysis,
+                "delivery_analysis": delivery_analysis,
+            }
+            verifier.verify(candidate_output, facts)
+
+            llm_review = llm_agent.review(
+                case,
+                bundle,
+                order_analysis,
+                payment_analysis,
+                delivery_analysis,
+                candidate_output,
+            )
+            final_decision, reconciliation = reconciliation_agent.reconcile(
+                decision,
+                llm_review,
+                order_analysis,
+                payment_analysis,
+                delivery_analysis,
+            )
             output = output_builder.build(
                 case_info,
                 bundle,
                 order_analysis,
+                delivery_analysis,
                 payment_analysis,
-                decision,
+                final_decision,
             )
-            verifier.verify(output)
+            verifier.verify(output, facts)
 
             output_path = OUTPUT_DIR / input_path.name
             with output_path.open("w", encoding="utf-8") as handle:
@@ -72,20 +109,29 @@ def main() -> None:
                     payment_agent.name,
                     delivery_agent.name,
                     policy_agent.name,
+                    llm_agent.name,
+                    reconciliation_agent.name,
                     verifier.name,
                 ],
-                "primary_issue": decision["primary_issue"],
-                "case_status": decision["case_status"],
-                "recommended_refund_brl": decision["recommended_refund_brl"],
+                "deterministic_issue": decision["primary_issue"],
+                "llm_verdict": llm_review["verdict"],
+                "llm_reason": llm_review["reason"],
+                "patch_accepted": reconciliation["patch_accepted"],
+                "reconciliation_reason": reconciliation["reason"],
+                "primary_issue": final_decision["primary_issue"],
+                "case_status": final_decision["case_status"],
+                "recommended_refund_brl": final_decision["recommended_refund_brl"],
                 "status": "success",
             }, ensure_ascii=False) + "\n")
 
     metadata = {
-        "model": "deterministic-rule-engine",
-        "parameter_size": "0B",
-        "framework": "python-stdlib multi-agent pipeline",
+        "model": openai_model(),
+        "parameter_size": "not_disclosed_by_provider",
+        "framework": "python-stdlib hybrid rule-engine + OpenAI review agent",
         "runtime": "local Python 3.11",
         "policy_version": "EC_POLICY_V1",
+        "provider": "OpenAI",
+        "llm_role": "review_and_patch_suggestions_only",
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     with (LOGGING_DIR / "metadata.json").open("w", encoding="utf-8") as handle:
