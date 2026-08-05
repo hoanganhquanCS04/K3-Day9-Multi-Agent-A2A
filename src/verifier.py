@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from src.evidence import EvidenceComposerAgent, evidence_catalog
+from src.evidence import payment_evidence_ids
 from src.policy import payment_reconciled
 from src.utils import first_n_unique
 
@@ -142,6 +143,8 @@ class VerifierAgent:
         actual_issue = output["assessment"]["primary_issue"]
         if actual_issue != selected_issue:
             raise ValueError(f"issue {actual_issue} does not match selected rule {selected_issue}")
+        if output["assessment"]["confidence"] != 1.0:
+            raise ValueError("a fully verified deterministic rule must have confidence 1.0")
 
     @staticmethod
     def _verify_responsible_parties(output: dict, facts: dict) -> None:
@@ -172,8 +175,8 @@ class VerifierAgent:
             ],
             "seller_ids": first_n_unique([row.get("seller_id", "") for row in items], 5),
             "payment_ids": [
-                f"{row['order_id']}:{int(float(row['payment_sequential']))}"
-                for row in payments[:5]
+                evidence_id.removeprefix("payment:")
+                for evidence_id in payment_evidence_ids(payments)[:5]
             ],
         }
         if output["affected_entities"] != expected:

@@ -55,7 +55,7 @@ Responsibilities:
 
 - Computes `payment_total_brl` from `payment_value`.
 - Counts payment rows for split-payment detection.
-- Builds affected `payment_ids`.
+- Builds affected `payment_ids` in ascending `payment_sequential` order.
 
 ### Delivery Agent
 
@@ -114,7 +114,18 @@ File: `src/evidence.py`
 - Builds evidence from row-level provenance supplied by the domain agents.
 - Uses the canonical order `order -> item -> payment -> seller -> policy`.
 - Preserves every source row used by the official cases within the ten-ID limit.
+- Emits seller evidence only for `SELLER_HANDOFF_AFTER_LIMIT`; other decisions do
+  not claim the seller row as causal evidence.
 - Prevents issue-specific truncation from silently dropping financial evidence.
+
+### Confidence Calibration Agent
+
+File: `src/agents.py`
+
+- Runs after the deterministic policy selection.
+- Confirms that `primary_issue` equals the highest-priority supported rule.
+- Assigns confidence `1.0` when the rule is fully determined by verified CSV
+  facts; refuses full confidence for an inconsistent decision.
 
 ### Reconciliation Agent
 
@@ -154,6 +165,7 @@ input/EC_xxx.json
   -> Payment Agent
   -> Delivery Agent
   -> Policy Agent
+  -> Confidence Calibration Agent
   -> Evidence Composer Agent
   -> LLM Critic Agent
   -> Reconciliation Agent

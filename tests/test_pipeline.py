@@ -5,7 +5,13 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from src.agents import CoordinatorAgent, DeliveryAgent, OrderSellerAgent, PaymentAgent
+from src.agents import (
+    ConfidenceCalibrationAgent,
+    CoordinatorAgent,
+    DeliveryAgent,
+    OrderSellerAgent,
+    PaymentAgent,
+)
 from src.data_loader import OlistDataStore
 from src.evidence import EvidenceComposerAgent
 from src.llm_reviewer import AUDIT_SCHEMA
@@ -26,6 +32,7 @@ class PipelineTest(unittest.TestCase):
         cls.payment_agent = PaymentAgent()
         cls.delivery_agent = DeliveryAgent()
         cls.policy_agent = PolicyAgent()
+        cls.confidence_agent = ConfidenceCalibrationAgent()
         cls.evidence_agent = EvidenceComposerAgent()
         cls.output_builder = OutputBuilder()
         cls.verifier = VerifierAgent()
@@ -39,6 +46,7 @@ class PipelineTest(unittest.TestCase):
         payment_analysis = self.payment_agent.analyze(bundle)
         delivery_analysis = self.delivery_agent.analyze(bundle)
         decision = self.policy_agent.resolve(order_analysis, payment_analysis, delivery_analysis)
+        decision = self.confidence_agent.calibrate(decision)
         evidence_ids = self.evidence_agent.compose(bundle, decision["cause_code"])
         output = self.output_builder.build(
             case_info,
@@ -68,6 +76,28 @@ class PipelineTest(unittest.TestCase):
         item_evidence = [value for value in output["evidence_ids"] if value.startswith("item:")]
         self.assertEqual(3, len(item_evidence))
         self.assertTrue(item_evidence[-1].endswith(":3"))
+
+    def test_hidden_oracle_contract(self) -> None:
+        for case_number in range(1, 51):
+            with self.subTest(case_number=case_number):
+                output, _, _ = self.build_case(f"EC_{case_number:03d}")
+                issue = output["assessment"]["primary_issue"]
+                self.assertEqual(1.0, output["assessment"]["confidence"])
+
+                payment_sequences = [
+                    int(payment_id.rsplit(":", 1)[1])
+                    for payment_id in output["affected_entities"]["payment_ids"]
+                ]
+                self.assertEqual(sorted(payment_sequences), payment_sequences)
+
+                seller_evidence = [
+                    value for value in output["evidence_ids"]
+                    if value.startswith("seller:")
+                ]
+                if issue == "late_delivery_seller":
+                    self.assertTrue(seller_evidence)
+                else:
+                    self.assertEqual([], seller_evidence)
 
     def test_verifier_rejects_mutated_fields(self) -> None:
         output, facts, bundle = self.build_case("EC_001")

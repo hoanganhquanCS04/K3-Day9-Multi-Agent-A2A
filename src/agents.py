@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
 from src.evidence import item_evidence_ids, payment_evidence_ids, seller_evidence_ids
 from src.utils import as_decimal, first_n_unique, money, parse_olist_datetime
 
@@ -56,8 +58,8 @@ class PaymentAgent:
         payments = bundle["payments"]
         payment_total = money(sum((as_decimal(row.get("payment_value")) for row in payments), start=as_decimal(0)))
         payment_ids = [
-            f"{row['order_id']}:{int(float(row['payment_sequential']))}"
-            for row in payments[:5]
+            evidence_id.removeprefix("payment:")
+            for evidence_id in payment_evidence_ids(payments)[:5]
         ]
         return {
             "payment_total_brl": payment_total,
@@ -107,3 +109,16 @@ class DeliveryAgent:
                 10,
             ),
         }
+
+
+class ConfidenceCalibrationAgent:
+    name = "confidence_calibration"
+
+    def calibrate(self, decision: dict) -> dict:
+        rule_evaluation = decision.get("rule_evaluation", {})
+        if rule_evaluation.get("selected_issue") != decision.get("primary_issue"):
+            raise ValueError("cannot assign full confidence to an unselected policy rule")
+
+        calibrated = deepcopy(decision)
+        calibrated["confidence"] = 1.0
+        return calibrated

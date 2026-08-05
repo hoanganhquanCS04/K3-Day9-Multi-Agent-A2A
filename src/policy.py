@@ -61,7 +61,6 @@ class PolicyAgent:
                 [{"party_type": "platform", "party_id": "OLIST_PLATFORM"}],
                 payment_total,
                 ["issue_full_refund"],
-                0.95,
             ), rule_evaluation)
 
         if status == "unavailable" and payment_total > 0:
@@ -72,7 +71,6 @@ class PolicyAgent:
                 [{"party_type": "platform", "party_id": "OLIST_PLATFORM"}],
                 payment_total,
                 ["issue_full_refund"],
-                0.95,
             ), rule_evaluation)
 
         if delivery_analysis["delivered_late"] and delivery_analysis["seller_handoff_late"]:
@@ -84,7 +82,6 @@ class PolicyAgent:
                 [{"party_type": "seller", "party_id": seller_id}],
                 freight_total,
                 ["refund_freight"],
-                0.92,
             ), rule_evaluation)
 
         if delivery_analysis["delivered_late"]:
@@ -95,7 +92,6 @@ class PolicyAgent:
                 [{"party_type": "logistics_provider", "party_id": "LOGISTICS_PROVIDER"}],
                 freight_total,
                 ["refund_freight"],
-                0.90,
             ), rule_evaluation)
 
         if payment_analysis["payment_count"] >= 2 and reconciled:
@@ -106,7 +102,6 @@ class PolicyAgent:
                 [],
                 0.0,
                 ["explain_valid_split_payment"],
-                0.88,
             ), rule_evaluation)
 
         return self._with_evaluation(self._decision(
@@ -116,7 +111,6 @@ class PolicyAgent:
             [],
             0.0,
             ["reject_late_refund"],
-            0.85 if reconciled else 0.72,
         ), rule_evaluation)
 
     @staticmethod
@@ -132,7 +126,6 @@ class PolicyAgent:
         responsible_parties: list[dict],
         refund: float,
         actions: list[str],
-        confidence: float,
     ) -> dict:
         return {
             "primary_issue": primary_issue,
@@ -141,5 +134,4 @@ class PolicyAgent:
             "responsible_parties": responsible_parties[:3],
             "recommended_refund_brl": money(refund),
             "resolution_actions": actions[:5],
-            "confidence": confidence,
         }

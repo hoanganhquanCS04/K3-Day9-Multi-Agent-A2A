@@ -6,5 +6,5 @@
   "policy_version": "EC_POLICY_V1",
   "provider": "OpenAI",
   "llm_role": "field_level_audit_only_no_direct_output_mutation",
-  "generated_at": "2026-08-05T03:45:17.811183+00:00"
+  "generated_at": "2026-08-05T04:12:35.276514+00:00"
 }

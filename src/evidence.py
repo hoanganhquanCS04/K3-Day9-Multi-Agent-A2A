@@ -13,7 +13,10 @@ def item_evidence_ids(items: list[dict]) -> list[str]:
 def payment_evidence_ids(payments: list[dict]) -> list[str]:
     return [
         f"payment:{row['order_id']}:{int(float(row['payment_sequential']))}"
-        for row in payments
+        for row in sorted(
+            payments,
+            key=lambda row: int(float(row["payment_sequential"])),
+        )
     ]
 
 
@@ -36,7 +39,8 @@ class EvidenceComposerAgent:
         evidence = [f"order:{order_id}"]
         evidence.extend(item_evidence_ids(bundle["items"])[:3])
         evidence.extend(payment_evidence_ids(bundle["payments"])[:3])
-        evidence.extend(seller_evidence_ids(bundle["items"])[:2])
+        if cause_code == "SELLER_HANDOFF_AFTER_LIMIT":
+            evidence.extend(seller_evidence_ids(bundle["items"])[:2])
         evidence = first_n_unique(evidence, 9)
         evidence.append(f"policy:{cause_code}")
         return evidence

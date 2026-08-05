@@ -4,7 +4,13 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.agents import CoordinatorAgent, DeliveryAgent, OrderSellerAgent, PaymentAgent
+from src.agents import (
+    ConfidenceCalibrationAgent,
+    CoordinatorAgent,
+    DeliveryAgent,
+    OrderSellerAgent,
+    PaymentAgent,
+)
 from src.config import load_dotenv, openai_api_key, openai_model
 from src.data_loader import OlistDataStore
 from src.evidence import EvidenceComposerAgent
@@ -36,6 +42,7 @@ def main() -> None:
     payment_agent = PaymentAgent()
     delivery_agent = DeliveryAgent()
     policy_agent = PolicyAgent()
+    confidence_agent = ConfidenceCalibrationAgent()
     evidence_agent = EvidenceComposerAgent()
     llm_agent = LLMReviewAgent(openai_api_key(), openai_model())
     reconciliation_agent = ReconciliationAgent()
@@ -58,6 +65,7 @@ def main() -> None:
             payment_analysis = payment_agent.analyze(bundle)
             delivery_analysis = delivery_agent.analyze(bundle)
             decision = policy_agent.resolve(order_analysis, payment_analysis, delivery_analysis)
+            decision = confidence_agent.calibrate(decision)
             evidence_ids = evidence_agent.compose(bundle, decision["cause_code"])
             candidate_output = output_builder.build(
                 case_info,
@@ -114,6 +122,7 @@ def main() -> None:
                     payment_agent.name,
                     delivery_agent.name,
                     policy_agent.name,
+                    confidence_agent.name,
                     evidence_agent.name,
                     llm_agent.name,
                     reconciliation_agent.name,
