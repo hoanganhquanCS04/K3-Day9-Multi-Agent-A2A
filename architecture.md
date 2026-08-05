@@ -161,16 +161,19 @@ Responsibilities:
 input/EC_xxx.json
   -> Coordinator Agent
   -> OlistDataStore evidence bundle
-  -> Order & Seller Agent
-  -> Payment Agent
-  -> Delivery Agent
+  -> Order & Seller Agent --+
+  -> Payment Agent ----------+-> structured facts
+  -> Delivery Agent ---------+
   -> Policy Agent
   -> Confidence Calibration Agent
   -> Evidence Composer Agent
+  -> OutputBuilder (candidate)
+  -> Verifier Agent (pre-LLM gate)
   -> LLM Critic Agent
   -> Reconciliation Agent
-  -> OutputBuilder
-  -> Verifier Agent
+  -> Evidence Composer Agent (final cause)
+  -> OutputBuilder (final)
+  -> Verifier Agent (final gate)
   -> output/EC_xxx.json
   -> logging/trace.jsonl
 ```
@@ -178,9 +181,13 @@ input/EC_xxx.json
 The handoff artifact is structured data with source provenance, not free-form
 text. This keeps the pipeline reproducible and makes every decision inspectable.
 
+The complete Vietnamese walkthrough, field contracts, rule matrix, failure
+handling, and worked example are documented in `pipeline.md`.
+
 ## Evidence IDs
 
-The output builder only emits evidence IDs that can be derived from source data:
+The Evidence Composer only emits evidence IDs that can be derived from source
+data:
 
 - `order:<order_id>`
 - `item:<order_id>:<order_item_id>`
@@ -188,8 +195,9 @@ The output builder only emits evidence IDs that can be derived from source data:
 - `seller:<seller_id>`
 - `policy:<root_cause_code>`
 
-The verifier rejects malformed evidence IDs and ensures the policy evidence for
-the selected root cause is present.
+The verifier rejects malformed or non-existent evidence IDs, requires canonical
+ordering, ensures the policy evidence for the selected root cause is present,
+and only permits seller evidence for a seller-caused late delivery.
 
 ## Runtime Artifacts
 
