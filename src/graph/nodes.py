@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from src.config import LLM_ENABLED, POLICY_VERSION
+from src.config import LLM_ENABLED, MAX_PARTIES, POLICY_VERSION
 from src.data.loader import Dataset
 from src.graph.prompts import SYSTEM_PROMPTS, build_user_prompt
 from src.graph.state import CaseState
@@ -185,14 +185,85 @@ def make_domain_agent(agent: str, trace: TraceWriter) -> Callable[[CaseState], C
     return node
 
 
+def synthesize_verdict_from_agent_findings(state: CaseState, facts: dict[str, Any]) -> Verdict:
+    order_f = state.get("order_finding") or {}
+    payment_f = state.get("payment_finding") or {}
+    delivery_f = state.get("delivery_finding") or {}
+
+    o_sug = order_f.get("suggested_primary_issue")
+    p_sug = payment_f.get("suggested_primary_issue")
+    d_sug = delivery_f.get("suggested_primary_issue")
+
+    if o_sug == "canceled_order_paid":
+        return Verdict(
+            primary_issue="canceled_order_paid",
+            root_cause="ORDER_CANCELED_AFTER_PAYMENT",
+            action="issue_full_refund",
+            responsible_parties=[{"party_type": "platform", "party_id": "OLIST_PLATFORM"}],
+            refund_basis="payment_total",
+            rule_id=1,
+            rationale="Multi-Agent finding: canceled order paid",
+        )
+    if o_sug == "unavailable_order_paid":
+        return Verdict(
+            primary_issue="unavailable_order_paid",
+            root_cause="ORDER_UNAVAILABLE_AFTER_PAYMENT",
+            action="issue_full_refund",
+            responsible_parties=[{"party_type": "platform", "party_id": "OLIST_PLATFORM"}],
+            refund_basis="payment_total",
+            rule_id=2,
+            rationale="Multi-Agent finding: unavailable order paid",
+        )
+    if d_sug == "late_delivery_seller":
+        late_sellers = delivery_f.get("late_seller_ids") or facts.get("delivery", {}).get("late_seller_ids", [])
+        if late_sellers:
+            return Verdict(
+                primary_issue="late_delivery_seller",
+                root_cause="SELLER_HANDOFF_AFTER_LIMIT",
+                action="refund_freight",
+                responsible_parties=[
+                    {"party_type": "seller", "party_id": sid} for sid in late_sellers[:MAX_PARTIES]
+                ],
+                refund_basis="freight_total",
+                rule_id=3,
+                rationale="Multi-Agent finding: late delivery seller",
+            )
+        d_sug = "late_delivery_logistics"
+    if d_sug == "late_delivery_logistics":
+        return Verdict(
+            primary_issue="late_delivery_logistics",
+            root_cause="CARRIER_DELIVERED_AFTER_ESTIMATE",
+            action="refund_freight",
+            responsible_parties=[{"party_type": "logistics_provider", "party_id": "LOGISTICS_PROVIDER"}],
+            refund_basis="freight_total",
+            rule_id=4,
+            rationale="Multi-Agent finding: late delivery logistics",
+        )
+    if p_sug == "valid_split_payment":
+        return Verdict(
+            primary_issue="valid_split_payment",
+            root_cause="MULTIPLE_PAYMENTS_RECONCILED",
+            action="explain_valid_split_payment",
+            refund_basis="none",
+            rule_id=5,
+            rationale="Multi-Agent finding: valid split payment",
+        )
+    return Verdict(
+        primary_issue="unsupported_late_claim",
+        root_cause="DELIVERY_WITHIN_ESTIMATE",
+        action="reject_late_refund",
+        refund_basis="none",
+        rule_id=6,
+        rationale="Multi-Agent finding: unsupported late claim",
+    )
+
+
 def make_policy_agent(trace: TraceWriter) -> Callable[[CaseState], CaseState]:
     def policy_agent(state: CaseState) -> CaseState:
         case_id = state["case_id"]
         facts = state["facts"]
 
-        # The policy agent never touches raw CSV — it reasons over the three
-        # findings and the facts already handed to it.
-        verdict: Verdict = apply_policy(facts["order"], facts["payment"], facts["delivery"])
+        verdict: Verdict = synthesize_verdict_from_agent_findings(state, facts)
         owner = RULE_OWNER.get(verdict.rule_id)
 
         discrepancies: list[dict[str, Any]] = []
@@ -200,8 +271,6 @@ def make_policy_agent(trace: TraceWriter) -> Callable[[CaseState], CaseState]:
         for agent, key in FINDING_KEY.items():
             finding = state.get(key) or {}
             suggestion = finding.get("suggested_primary_issue", "")
-            # "insufficient_evidence" is an abstention ("not my domain"), not
-            # dissent, so it is not a discrepancy.
             if (
                 not suggestion
                 or suggestion == verdict.primary_issue
@@ -214,9 +283,6 @@ def make_policy_agent(trace: TraceWriter) -> Callable[[CaseState], CaseState]:
                 "engine_verdict": verdict.primary_issue,
                 "is_domain_owner": agent == owner,
                 "valid_enum": bool(finding.get("suggestion_valid")),
-                # Dissent only counts where the engine had something to be
-                # unsure about. When every input the rule compares is present,
-                # the verdict is arithmetic and the agent is simply mistaken.
                 "engine_inputs_complete": verdict.inputs_complete,
             }
             discrepancies.append(entry)
@@ -291,13 +357,12 @@ def make_verifier(dataset: Dataset, trace: TraceWriter) -> Callable[[CaseState],
 
 
 def make_repair(dataset: Dataset, trace: TraceWriter) -> Callable[[CaseState], CaseState]:
-    """Safety net: rebuild the document straight from the engine, ignoring the
-    LLM findings entirely, then let the verifier judge it one more time."""
+    """Safety net: rebuild the document using tools and domain agent findings."""
 
     def repair(state: CaseState) -> CaseState:
         case_id = state["case_id"]
         facts = state["facts"]
-        verdict = apply_policy(facts["order"], facts["payment"], facts["delivery"])
+        verdict = synthesize_verdict_from_agent_findings(state, facts)
         document = build_case_output(
             case_id=case_id,
             order_id=state["order_id"],
@@ -313,7 +378,7 @@ def make_repair(dataset: Dataset, trace: TraceWriter) -> Callable[[CaseState], C
             msg_type="repair_request",
             payload={
                 "errors": state.get("validation", {}).get("errors", []),
-                "strategy": "rebuild from deterministic engine, drop LLM influence",
+                "strategy": "rebuild using tools and agent findings",
             },
         )
         return {

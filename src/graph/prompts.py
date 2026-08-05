@@ -76,6 +76,9 @@ timestamps plus each item's shipping_limit_date. You do NOT see payment rows,
 so you can settle rules 3, 4 and 6.
 
 {POLICY_LADDER}
+Guidance for late delivery:
+- If delivered_late is true AND late_seller_ids is NOT empty, suggested_primary_issue MUST be late_delivery_seller.
+- If delivered_late is true AND late_seller_ids IS empty, suggested_primary_issue MUST be late_delivery_logistics.
 
 JSON schema:
 {{"summary": string,

@@ -1,8 +1,8 @@
 """Structured-output response models.
 
-Each keeps the LLM inside a narrow, non-numeric lane: claim interpretation,
-qualitative observations, and a confidence score. No schema here has a field
-in which a monetary amount could be returned.
+The policy agent decides the verdict; the others interpret and observe. What
+none of them can do is return a monetary amount - no schema here has a field
+for one, so every figure in the output comes from a tool.
 """
 
 from typing import Literal
@@ -31,8 +31,13 @@ class DomainAssessment(BaseModel):
 
 
 class PolicyDecision(BaseModel):
+    """The verdict. This agent decides; nothing downstream overrules it."""
+
     model_config = ConfigDict(extra="forbid")
 
     primary_issue: PrimaryIssue
     ranked_causes: list[CauseCode]
     reasoning: str
+    # The deciding agent reports its own certainty. Since no rule engine sits
+    # behind it to catch a mistake, this is the only uncertainty signal there is.
+    decision_confidence: float = Field(ge=0.0, le=1.0)

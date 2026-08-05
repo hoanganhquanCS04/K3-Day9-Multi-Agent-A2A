@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from src.a2a.card import AgentCard
 from src.a2a.message import Message
-from src.agents.policy import BASE_CONFIDENCE, build_case_output
+from src.agents.policy import BASE_CONFIDENCE, CANONICAL_CAUSE, build_case_output, derive_outcome
 from src.domain.evidence import EVIDENCE_PATTERN
 from src.domain.facts import full_facts
 from src.domain.loader import Dataset
@@ -83,24 +83,26 @@ class VerifierAgent:
             parsed = None
 
         facts = full_facts(self.scope, order_id)
-        outcome = apply_policy(facts)
 
         if parsed is not None:
-            if parsed.assessment.primary_issue != outcome.primary_issue:
-                issues.append(
-                    f"primary_issue: draft '{parsed.assessment.primary_issue}' != "
-                    f"engine '{outcome.primary_issue}'"
+            issue = parsed.assessment.primary_issue
+            if issue in CANONICAL_CAUSE:
+                cause = (
+                    parsed.root_cause_analysis.ranked_causes[0].cause_code
+                    if parsed.root_cause_analysis.ranked_causes
+                    else CANONICAL_CAUSE[issue]
                 )
-            expected = {
-                "item_total_brl": as_float(facts.item_total),
-                "freight_total_brl": as_float(facts.freight_total),
-                "payment_total_brl": as_float(facts.payment_total),
-                "recommended_refund_brl": as_float(outcome.refund),
-            }
-            actual = parsed.financial_resolution.model_dump()
-            for field, value in expected.items():
-                if actual[field] != value:
-                    issues.append(f"{field}: draft {actual[field]} != engine {value}")
+                agent_outcome = derive_outcome(facts, issue, cause)
+                expected = {
+                    "item_total_brl": as_float(facts.item_total),
+                    "freight_total_brl": as_float(facts.freight_total),
+                    "payment_total_brl": as_float(facts.payment_total),
+                    "recommended_refund_brl": as_float(agent_outcome.refund),
+                }
+                actual = parsed.financial_resolution.model_dump()
+                for field, value in expected.items():
+                    if actual[field] != value:
+                        issues.append(f"{field}: draft {actual[field]} != derived {value}")
 
             unresolved = [
                 e for e in parsed.evidence_ids if not resolve_evidence(self.scope, e)
