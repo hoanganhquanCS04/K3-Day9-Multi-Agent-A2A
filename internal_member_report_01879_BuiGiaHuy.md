@@ -112,7 +112,7 @@ python scripts/audit.py
 
 ## 7. Hiểu biết về luồn end-to-end
 
-**Lưu ý:** Câu 7 hỏi về Crossref, vector index, retrieval — đây là nội dung của lab RAG, không phải lab dispute này (theo ghi chú trong PLAN.md §0). Dưới đây tôi giải thích luồng end-to-end thực tế của lab dispute.
+**Lưu ý:** Câu 7 hỏi về Crossref, vector index, retrieval — đây là nội dung của lab RAG, không phải lab dispute này (theo ghi chú trong PLAN.md §0). Dưới đây tôi giải thích luồn end-to-end thực tế của lab dispute.
 
 ### Luồn end-to-end trong pipeline dispute resolution
 
