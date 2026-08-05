@@ -16,15 +16,15 @@
   "runtime": {
     "python": "3.14.6",
     "platform": "Windows-11-10.0.26200-SP0",
-    "started_at": "2026-08-05T04:44:24.253634+00:00",
-    "finished_at": "2026-08-05T04:44:54.632099+00:00",
-    "wall_clock_seconds": 30.38,
+    "started_at": "2026-08-05T04:59:01.951513+00:00",
+    "finished_at": "2026-08-05T04:59:34.608197+00:00",
+    "wall_clock_seconds": 32.66,
     "cases_processed": 50,
     "concurrency": 4,
     "llm_enabled": true,
     "llm_findings": 150,
     "fallback_findings": 0,
     "total_tokens": 110161,
-    "trace_messages": 433
+    "trace_messages": 432
   }
 }

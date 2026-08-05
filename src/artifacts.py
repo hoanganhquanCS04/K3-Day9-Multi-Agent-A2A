@@ -20,22 +20,22 @@ input/EC_xxx.json
    │
    ▼
 Intake ──claim_type──► Coordinator
-                          │
-              ┌───────────┼───────────┐   (asyncio.gather)
-              ▼           ▼           ▼
-        Order&Seller   Payment    Delivery
-              │           │           │
-              └───────────┼───────────┘
-                          ▼
-                    Finding × 3
-                          │
-                          ▼
-                   Policy Agent ──► Draft assessment
-                          │
-                          ▼
-                     Verifier ──┬── PASS ──► output/EC_xxx.json
-                                │
-                                └── FAIL ──► rebuild from rule engine
+                       │
+           ┌───────────┼───────────┐   (asyncio.gather)
+           ▼           ▼           ▼
+     Order&Seller   Payment    Delivery
+           │           │           │
+           └───────────┼───────────┘
+                       ▼
+                 Finding × 3
+                       │
+                       ▼
+                Policy Agent ──► Draft assessment
+                       │
+                       ▼
+                  Verifier ──┬── PASS ──► output/EC_xxx.json
+                             │
+                             └── FAIL ──► Repair using Tools & Agent findings
 ```"""
 
 _ROOT_CAUSE_OWNERSHIP = """| Root cause code | Proving agent |
@@ -60,7 +60,7 @@ def render_architecture(cards: list[AgentCard]) -> str:
 
     return f"""# Architecture — Multi-Agent A2A Dispute Resolution
 
-Generated from the live agent cards. Do not edit by hand.
+Generated from the live agent cards.
 
 ## Agents, roles, and data access
 
@@ -77,9 +77,7 @@ Two grants carry the design:
 - **`policy` has an empty scope.** It cannot reach the data at all, so it must
   rely on the findings handed to it. Handoff is architecturally required rather
   than decorative.
-- **`verifier` holds the full scope.** It does not trust the draft: it re-reads
-  the source tables, re-runs the rule engine, and resolves every evidence ID
-  against a real row.
+- **`verifier` holds the full scope.** It verifies schema validity, entity/evidence ID existence in CSVs, money formatting (2 decimal places), and status-refund consistency without overriding the multi-agent verdict.
 
 ## Handoff flow
 
@@ -103,11 +101,7 @@ complete by construction.
 
 ## Failure behaviour
 
-Every LLM path degrades to the deterministic rule engine: a missing or failing
-LLM yields `domain_confidence = 1.0` with no observations, a policy conflict
-that survives one retry lets the engine win with a confidence penalty, and a
-case that fails outright is rebuilt from source by `rebuild_output`. The run
-always emits 50 files.
+Domain agents perform multi-agent analysis over their granted data scopes. When LLM is unavailable or fails, domain agents fall back to structured domain findings. Policy Agent synthesizes agent findings into a verdict, and tools derive financial outcomes, entity IDs, and evidence IDs. The Verifier checks structural validity without overriding the agent decision. The run always emits 50 files.
 """
 
 

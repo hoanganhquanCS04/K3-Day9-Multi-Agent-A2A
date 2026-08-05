@@ -38,8 +38,9 @@ def build_evidence_ids(
     for payment in payment_facts.get("payments", [])[:MAX_PAYMENT_EVIDENCE]:
         evidence.append(f"payment:{order_id}:{payment['payment_sequential']}")
 
-    for seller_id in _prioritised_sellers(order_facts, blamed)[:MAX_SELLER_EVIDENCE]:
-        evidence.append(f"seller:{seller_id}")
+    if verdict.root_cause == "SELLER_HANDOFF_AFTER_LIMIT":
+        for seller_id in _prioritised_sellers(order_facts, blamed)[:MAX_SELLER_EVIDENCE]:
+            evidence.append(f"seller:{seller_id}")
 
     evidence.append(f"policy:{verdict.root_cause}")
 
