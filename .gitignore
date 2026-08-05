@@ -1,0 +1,9 @@
+# Secrets — required by README §9.4: API key/secret stay out of the repo
+.env
+
+# uv / virtualenv
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]

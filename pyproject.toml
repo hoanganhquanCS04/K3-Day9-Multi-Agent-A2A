@@ -1,0 +1,17 @@
+[project]
+name = "day09-2a202601875-hoanganhquan"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain-openai>=1.4.1",
+    "langgraph>=1.2.10",
+    "openai>=2.53.0",
+    "pandas>=3.0.5",
+    "pydantic>=2.13.4",
+    "python-dotenv>=1.2.2",
+]
+
+[tool.uv]
+# uv cache lives on C: while this project is on D:; hardlinking across
+# filesystems is unsupported, so copy instead of warning on every install.
+link-mode = "copy"

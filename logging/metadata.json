@@ -1,0 +1,30 @@
+{
+  "model": "gpt-4o-mini",
+  "parameter_size": "undisclosed",
+  "parameter_size_note": "OpenAI does not publish a parameter count for gpt-4o-mini; third-party estimates put it near 8B but this is unconfirmed.",
+  "provider": "yescale (OpenAI-compatible proxy)",
+  "framework": "langgraph",
+  "policy_version": "EC_POLICY_V1",
+  "agents": [
+    "coordinator",
+    "order_seller_agent",
+    "payment_agent",
+    "delivery_agent",
+    "policy_agent",
+    "verifier_agent"
+  ],
+  "runtime": {
+    "python": "3.12.13",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "started_at": "2026-08-05T03:42:17.093966+00:00",
+    "finished_at": "2026-08-05T03:42:41.146268+00:00",
+    "wall_clock_seconds": 24.05,
+    "cases_processed": 50,
+    "concurrency": 6,
+    "llm_enabled": true,
+    "llm_findings": 150,
+    "fallback_findings": 0,
+    "total_tokens": 107472,
+    "trace_messages": 427
+  }
+}
