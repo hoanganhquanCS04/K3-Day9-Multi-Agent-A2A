@@ -15,21 +15,37 @@ def test_cap_preserves_short_lists():
     assert cap(["a", "b"]) == ["a", "b"]
 
 
-def test_order_and_policy_ids_come_first():
+def test_order_comes_first_and_policy_comes_last():
     ids = build_evidence_ids(make_facts(), ["DELIVERY_WITHIN_ESTIMATE"])
     assert ids[0] == "order:o1"
-    assert ids[1] == "policy:DELIVERY_WITHIN_ESTIMATE"
+    assert ids[-1] == "policy:DELIVERY_WITHIN_ESTIMATE"
 
 
-def test_full_evidence_ordering():
-    ids = build_evidence_ids(make_facts(), ["SELLER_HANDOFF_AFTER_LIMIT"])
+def test_full_evidence_ordering_when_the_seller_is_blamed():
+    ids = build_evidence_ids(
+        make_facts(late_delivery=True, seller_handoff_late=True, violating_seller_id="s1"),
+        ["SELLER_HANDOFF_AFTER_LIMIT"],
+    )
     assert ids == [
         "order:o1",
-        "policy:SELLER_HANDOFF_AFTER_LIMIT",
-        "payment:o1:1",
         "item:o1:1",
+        "payment:o1:1",
         "seller:s1",
+        "policy:SELLER_HANDOFF_AFTER_LIMIT",
     ]
+
+
+def test_seller_is_omitted_when_the_ruling_does_not_blame_it():
+    """A carrier-caused delay, a cancelation, or a rejected claim leaves the
+    seller uninvolved; naming it would submit a party the verdict never blamed."""
+    for cause in (
+        "CARRIER_DELIVERED_AFTER_ESTIMATE",
+        "ORDER_CANCELED_AFTER_PAYMENT",
+        "MULTIPLE_PAYMENTS_RECONCILED",
+        "DELIVERY_WITHIN_ESTIMATE",
+    ):
+        ids = build_evidence_ids(make_facts(), [cause])
+        assert not any(e.startswith("seller:") for e in ids), cause
 
 
 def test_item_and_seller_ids_are_absent_when_there_are_no_items():
@@ -37,34 +53,46 @@ def test_item_and_seller_ids_are_absent_when_there_are_no_items():
         make_facts(item_count=0, item_keys=[], seller_ids=[], item_total=ZERO, freight_total=ZERO),
         ["ORDER_UNAVAILABLE_AFTER_PAYMENT"],
     )
-    assert ids == ["order:o1", "policy:ORDER_UNAVAILABLE_AFTER_PAYMENT", "payment:o1:1"]
+    assert ids == ["order:o1", "payment:o1:1", "policy:ORDER_UNAVAILABLE_AFTER_PAYMENT"]
 
 
-def test_secondary_causes_appear_after_entities():
+def test_only_the_deciding_cause_is_cited():
+    """Runner-up conditions that also hold are not causes the verdict adopted."""
     ids = build_evidence_ids(
-        make_facts(), ["SELLER_HANDOFF_AFTER_LIMIT", "CARRIER_DELIVERED_AFTER_ESTIMATE"]
+        make_facts(late_delivery=True, seller_handoff_late=True, violating_seller_id="s1"),
+        ["SELLER_HANDOFF_AFTER_LIMIT", "CARRIER_DELIVERED_AFTER_ESTIMATE"],
     )
-    assert ids[-1] == "policy:CARRIER_DELIVERED_AFTER_ESTIMATE"
+    assert [e for e in ids if e.startswith("policy:")] == ["policy:SELLER_HANDOFF_AFTER_LIMIT"]
 
 
 def test_evidence_never_exceeds_ten():
     ids = build_evidence_ids(
         make_facts(
+            late_delivery=True,
+            seller_handoff_late=True,
+            violating_seller_id="s1",
             item_keys=[f"o1:{i}" for i in range(1, 8)],
             payment_keys=[f"o1:{i}" for i in range(1, 8)],
             seller_ids=[f"s{i}" for i in range(1, 8)],
         ),
-        ["SELLER_HANDOFF_AFTER_LIMIT", "CARRIER_DELIVERED_AFTER_ESTIMATE"],
+        ["SELLER_HANDOFF_AFTER_LIMIT"],
     )
-    assert len(ids) == 10
+    assert len(ids) <= 10
     assert ids[0] == "order:o1"
-    assert ids[1] == "policy:SELLER_HANDOFF_AFTER_LIMIT"
+    assert ids[-1] == "policy:SELLER_HANDOFF_AFTER_LIMIT"
 
 
-def test_duplicate_sellers_are_collapsed():
-    ids = build_evidence_ids(make_facts(seller_ids=["s1", "s1", "s2"]), ["DELIVERY_WITHIN_ESTIMATE"])
-    assert ids.count("seller:s1") == 1
-    assert "seller:s2" in ids
+def test_only_the_blamed_seller_is_cited_not_every_seller():
+    ids = build_evidence_ids(
+        make_facts(
+            late_delivery=True,
+            seller_handoff_late=True,
+            violating_seller_id="s2",
+            seller_ids=["s1", "s2", "s3"],
+        ),
+        ["SELLER_HANDOFF_AFTER_LIMIT"],
+    )
+    assert [e for e in ids if e.startswith("seller:")] == ["seller:s2"]
 
 
 def test_every_generated_id_matches_the_allowed_pattern():

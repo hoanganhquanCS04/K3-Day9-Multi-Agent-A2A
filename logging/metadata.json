@@ -4,11 +4,11 @@
   "parameter_size_note": "OpenAI has not disclosed a parameter count for gpt-4o-mini. The figure recorded here is a community estimate, not an official specification.",
   "framework": "custom in-process A2A (pydantic + asyncio + openai SDK)",
   "runtime": {
-    "python": "3.12.13",
+    "python": "3.13.0",
     "implementation": "cpython",
     "os": "Windows 11",
-    "generated_at": "2026-08-05T04:07:51.962628+00:00",
-    "elapsed_seconds": 91.85,
+    "generated_at": "2026-08-05T04:29:37.605650+00:00",
+    "elapsed_seconds": 33.45,
     "cases": 50,
     "concurrency": 10
   },

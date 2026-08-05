@@ -84,7 +84,10 @@ def test_late_with_seller_handoff_refunds_freight():
     )
     assert outcome.primary_issue == "late_delivery_seller"
     assert outcome.case_status == "action_required"
-    assert outcome.root_causes == ["SELLER_HANDOFF_AFTER_LIMIT", "CARRIER_DELIVERED_AFTER_ESTIMATE"]
+    # One cause only. CARRIER_DELIVERED_AFTER_ESTIMATE also holds, but it is the
+    # code for the *logistics* branch; citing it here blames the carrier for a
+    # delay this rule already attributed to the seller.
+    assert outcome.root_causes == ["SELLER_HANDOFF_AFTER_LIMIT"]
     assert outcome.responsible_parties == [("seller", "s1")]
     assert outcome.refund == to_money("10.00")
     assert outcome.actions == ["refund_freight"]
