@@ -35,10 +35,10 @@
   },
   "evidence_ids": [
     "order:a88edef387e2a7e457695664bf0ddfc0",
-    "item:a88edef387e2a7e457695664bf0ddfc0:1",
+    "policy:CARRIER_DELIVERED_AFTER_ESTIMATE",
     "payment:a88edef387e2a7e457695664bf0ddfc0:1",
-    "seller:9646c3513289980f17226a2fc4720dbd",
-    "policy:CARRIER_DELIVERED_AFTER_ESTIMATE"
+    "item:a88edef387e2a7e457695664bf0ddfc0:1",
+    "seller:9646c3513289980f17226a2fc4720dbd"
   ],
   "financial_resolution": {
     "currency": "BRL",

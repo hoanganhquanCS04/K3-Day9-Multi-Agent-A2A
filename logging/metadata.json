@@ -1,30 +1,73 @@
 {
   "model": "gpt-4o-mini",
-  "parameter_size": "undisclosed",
-  "parameter_size_note": "OpenAI does not publish a parameter count for gpt-4o-mini; third-party estimates put it near 8B but this is unconfirmed.",
-  "provider": "yescale (OpenAI-compatible proxy)",
-  "framework": "langgraph",
-  "policy_version": "EC_POLICY_V1",
-  "agents": [
-    "coordinator",
-    "order_seller_agent",
-    "payment_agent",
-    "delivery_agent",
-    "policy_agent",
-    "verifier_agent"
-  ],
+  "parameter_size": "not disclosed by provider (community estimate ~8B)",
+  "parameter_size_note": "OpenAI has not disclosed a parameter count for gpt-4o-mini. The figure recorded here is a community estimate, not an official specification.",
+  "framework": "custom in-process A2A (pydantic + asyncio + openai SDK)",
   "runtime": {
     "python": "3.12.13",
-    "platform": "Windows-11-10.0.26200-SP0",
-    "started_at": "2026-08-05T03:42:17.093966+00:00",
-    "finished_at": "2026-08-05T03:42:41.146268+00:00",
-    "wall_clock_seconds": 24.05,
-    "cases_processed": 50,
-    "concurrency": 6,
-    "llm_enabled": true,
-    "llm_findings": 150,
-    "fallback_findings": 0,
-    "total_tokens": 107472,
-    "trace_messages": 427
-  }
+    "implementation": "cpython",
+    "os": "Windows 11",
+    "generated_at": "2026-08-05T04:07:51.962628+00:00",
+    "elapsed_seconds": 91.85,
+    "cases": 50,
+    "concurrency": 10
+  },
+  "agents": [
+    {
+      "name": "coordinator",
+      "uses_llm": false,
+      "model": null,
+      "data_scope": []
+    },
+    {
+      "name": "delivery",
+      "uses_llm": true,
+      "model": "gpt-4o-mini",
+      "data_scope": [
+        "orders"
+      ]
+    },
+    {
+      "name": "intake",
+      "uses_llm": true,
+      "model": "gpt-4o-mini",
+      "data_scope": []
+    },
+    {
+      "name": "order_seller",
+      "uses_llm": true,
+      "model": "gpt-4o-mini",
+      "data_scope": [
+        "order_items",
+        "orders",
+        "sellers"
+      ]
+    },
+    {
+      "name": "payment",
+      "uses_llm": true,
+      "model": "gpt-4o-mini",
+      "data_scope": [
+        "order_items",
+        "order_payments"
+      ]
+    },
+    {
+      "name": "policy",
+      "uses_llm": true,
+      "model": "gpt-4o-mini",
+      "data_scope": []
+    },
+    {
+      "name": "verifier",
+      "uses_llm": false,
+      "model": null,
+      "data_scope": [
+        "order_items",
+        "order_payments",
+        "orders",
+        "sellers"
+      ]
+    }
+  ]
 }

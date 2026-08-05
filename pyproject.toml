@@ -15,3 +15,9 @@ dependencies = [
 # uv cache lives on C: while this project is on D:; hardlinking across
 # filesystems is unsupported, so copy instead of warning on every install.
 link-mode = "copy"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]

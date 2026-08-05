@@ -1,104 +1,67 @@
-"""Thin OpenAI-compatible adapter.
+"""Async OpenAI client with retry and a deterministic failure mode.
 
-Groq / Cerebras / OpenRouter all speak the OpenAI wire format, so switching
-provider is a one-line change in `src/config.py` and nothing here moves.
+`complete_json` returns None once retries are exhausted instead of raising.
+Every caller has a rule-engine fallback, so a dead LLM degrades the run's
+confidence rather than aborting a case.
+
+The model name is declared here, in source, as the grading rules require;
+only the API key (and an optional OpenAI-compatible base URL) belong in .env.
+
+The legacy synchronous adapter used by the earlier LangGraph pipeline now
+lives in `src/llm/sync_client.py`.
 """
 
-from __future__ import annotations
+import asyncio
+import os
 
-import json
-import random
-import time
-from dataclasses import dataclass
-from typing import Any
+from openai import AsyncOpenAI
+from pydantic import BaseModel
 
-from openai import APIConnectionError, APIStatusError, OpenAI, RateLimitError
+DEFAULT_MODEL = "gpt-4o-mini"
 
-from src.config import (
-    LLM_API_KEY,
-    LLM_BASE_URL,
-    LLM_MAX_RETRIES,
-    LLM_MAX_TOKENS,
-    LLM_TEMPERATURE,
-    LLM_TIMEOUT_S,
-    MODEL_NAME,
+MODEL_PARAMETER_SIZE = "not disclosed by provider (community estimate ~8B)"
+MODEL_PARAMETER_SIZE_NOTE = (
+    "OpenAI has not disclosed a parameter count for gpt-4o-mini. The figure "
+    "recorded here is a community estimate, not an official specification."
 )
 
 
-@dataclass
-class LLMResult:
-    data: dict[str, Any]
-    tokens: int
-    latency_ms: float
-    error: str | None = None
-
-
-_client: OpenAI | None = None
-
-
-def get_client() -> OpenAI:
-    global _client
-    if _client is None:
-        _client = OpenAI(
-            api_key=LLM_API_KEY,
-            base_url=LLM_BASE_URL,
-            timeout=LLM_TIMEOUT_S,
-            max_retries=0,  # retries are handled below so we can log each attempt
+class LLMClient:
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        client: object | None = None,
+        max_retries: int = 3,
+        base_delay: float = 0.5,
+    ) -> None:
+        self.model = model
+        self._client = client or AsyncOpenAI(
+            api_key=os.environ.get("OPENAI_API_KEY"),
+            # Optional: the key in .env may belong to an OpenAI-compatible proxy.
+            base_url=os.environ.get("OPENAI_BASE_URL") or None,
         )
-    return _client
+        self._max_retries = max_retries
+        self._base_delay = base_delay
 
-
-def complete_json(system_prompt: str, user_prompt: str) -> LLMResult:
-    """One JSON-mode call with bounded retry on 429 / 5xx / connection errors.
-
-    Never raises: a failed call returns `LLMResult(data={}, error=...)` and the
-    caller falls back to the deterministic verdict.
-    """
-    started = time.perf_counter()
-    last_error = "unknown error"
-
-    for attempt in range(LLM_MAX_RETRIES):
-        try:
-            response = get_client().chat.completions.create(
-                model=MODEL_NAME,
-                temperature=LLM_TEMPERATURE,
-                max_tokens=LLM_MAX_TOKENS,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            )
-            content = response.choices[0].message.content or "{}"
-            usage = getattr(response, "usage", None)
-            tokens = int(getattr(usage, "total_tokens", 0) or 0)
-            latency = (time.perf_counter() - started) * 1000.0
-
+    async def complete_json(
+        self, system: str, user: str, schema: type[BaseModel]
+    ) -> BaseModel | None:
+        for attempt in range(self._max_retries):
             try:
-                data = json.loads(content)
-            except json.JSONDecodeError as exc:
-                last_error = f"invalid JSON: {exc}"
-                continue
-            if not isinstance(data, dict):
-                last_error = "model returned a non-object JSON value"
-                continue
-            return LLMResult(data=data, tokens=tokens, latency_ms=latency)
-
-        except (RateLimitError, APIConnectionError) as exc:
-            last_error = f"{type(exc).__name__}: {exc}"
-        except APIStatusError as exc:
-            last_error = f"HTTP {exc.status_code}: {exc}"
-            if exc.status_code < 500 and exc.status_code != 429:
-                break  # 4xx other than rate limiting will not fix itself
-        except Exception as exc:  # noqa: BLE001 - the pipeline must never die here
-            last_error = f"{type(exc).__name__}: {exc}"
-
-        if attempt < LLM_MAX_RETRIES - 1:
-            time.sleep((2**attempt) * 0.5 + random.uniform(0, 0.3))
-
-    return LLMResult(
-        data={},
-        tokens=0,
-        latency_ms=(time.perf_counter() - started) * 1000.0,
-        error=last_error,
-    )
+                completion = await self._client.chat.completions.parse(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    response_format=schema,
+                    temperature=0,
+                )
+                parsed = completion.choices[0].message.parsed
+                if parsed is not None:
+                    return parsed
+            except Exception:  # noqa: BLE001 - any provider failure is retryable here
+                pass
+            if attempt < self._max_retries - 1 and self._base_delay:
+                await asyncio.sleep(self._base_delay * (2**attempt))
+        return None

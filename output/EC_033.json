@@ -24,6 +24,10 @@
       {
         "cause_code": "SELLER_HANDOFF_AFTER_LIMIT",
         "rank": 1
+      },
+      {
+        "cause_code": "CARRIER_DELIVERED_AFTER_ESTIMATE",
+        "rank": 2
       }
     ],
     "responsible_parties": [
@@ -35,10 +39,11 @@
   },
   "evidence_ids": [
     "order:a5c8f3a11dcb9bd9b0acdfb8101dfdc8",
-    "item:a5c8f3a11dcb9bd9b0acdfb8101dfdc8:1",
+    "policy:SELLER_HANDOFF_AFTER_LIMIT",
     "payment:a5c8f3a11dcb9bd9b0acdfb8101dfdc8:1",
+    "item:a5c8f3a11dcb9bd9b0acdfb8101dfdc8:1",
     "seller:1025f0e2d44d7041d6cf58b6550e0bfa",
-    "policy:SELLER_HANDOFF_AFTER_LIMIT"
+    "policy:CARRIER_DELIVERED_AFTER_ESTIMATE"
   ],
   "financial_resolution": {
     "currency": "BRL",

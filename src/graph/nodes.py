@@ -9,7 +9,7 @@ from src.config import LLM_ENABLED, POLICY_VERSION
 from src.data.loader import Dataset
 from src.graph.prompts import SYSTEM_PROMPTS, build_user_prompt
 from src.graph.state import CaseState
-from src.llm.client import complete_json
+from src.llm.sync_client import complete_json
 from src.policy.report import build_case_output
 from src.policy.rules import Verdict, apply_policy
 from src.pipeline import collect_facts, resolve_order_id
