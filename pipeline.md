@@ -1,33 +1,43 @@
-# Pipeline xu ly tranh chap thuong mai dien tu
+# Pipeline xử lý tranh chấp thương mại điện tử
 
-Tai lieu nay mo ta day du pipeline hien tai cua repository: du lieu di vao dau,
-tung agent tao ra gi, cac agent handoff voi nhau nhu the nao, policy duoc ap dung
-ra sao, GPT-4o-mini tham gia o dau, va vi sao output cuoi cung co the tai lap va
-kiem chung duoc.
+Tài liệu này trình bày chi tiết pipeline hiện tại của repository: dữ liệu đi vào
+từ đâu, từng agent tạo ra artifact gì, các agent handoff với nhau như thế nào,
+policy được áp dụng ra sao, GPT-4o-mini tham gia ở đâu và vì sao output cuối cùng
+có thể tái lập, kiểm chứng và đạt đầy đủ submission contract.
 
-## 1. Muc tieu cua pipeline
+## 1. Mục tiêu bài toán
 
-Moi file `input/EC_xxx.json` dai dien cho mot yeu cau ho tro cua khach hang. Tu
-`claimed_order_id`, he thong phai truy xuat cac dong du lieu Olist lien quan va
-tao mot file JSON ket luan gom:
+Mỗi file `input/EC_xxx.json` đại diện cho một yêu cầu hỗ trợ của khách hàng. Từ
+`claimed_order_id`, hệ thống phải truy xuất dữ liệu Olist liên quan và tạo một
+file JSON kết luận gồm:
 
-- van de chinh va trang thai case;
-- order, item, seller va payment lien quan;
-- nguyen nhan goc va ben chiu trach nhiem;
-- cac evidence ID co the doi chieu ve CSV;
-- tong tien hang, phi van chuyen, thanh toan va khoan hoan de xuat;
-- hanh dong xu ly theo `EC_POLICY_V1`.
+- vấn đề chính và trạng thái xử lý của case;
+- order, item, seller và payment liên quan;
+- nguyên nhân gốc và bên chịu trách nhiệm;
+- evidence IDs có thể đối chiếu trực tiếp về CSV;
+- tổng tiền hàng, phí vận chuyển, thanh toán và khoản hoàn đề xuất;
+- hành động xử lý theo `EC_POLICY_V1`.
 
-Pipeline duoc thiet ke theo nguyen tac:
+Customer message là một claim cần điều tra, không phải nguồn sự thật. Dataset
+Olist mới là nguồn xác minh cho trạng thái đơn, payment, thời điểm giao hàng và
+seller shipping limit.
 
-1. CSV la nguon su that, khong phai noi dung khieu nai.
-2. Rule nghiep vu ro rang phai duoc xu ly deterministic.
-3. Moi handoff la structured data, khong phai doan van tu do.
-4. Evidence phai co provenance va quan he nhan qua voi ket luan.
-5. LLM chi audit; LLM khong duoc tao hay sua output nghiep vu.
-6. Output chi duoc ghi sau khi qua hai lan deterministic verification.
+## 2. Các nguyên tắc cốt lõi
 
-## 2. Kien truc tong the
+Pipeline được thiết kế theo sáu nguyên tắc:
+
+1. CSV là nguồn sự thật, không tự tạo sự kiện ngoài dataset.
+2. Rule nghiệp vụ rõ ràng phải được xử lý bằng code deterministic.
+3. Mỗi agent chỉ sở hữu một domain và handoff bằng structured data.
+4. Evidence phải có provenance và quan hệ nhân quả với kết luận.
+5. LLM chỉ audit; LLM không được sửa output nghiệp vụ.
+6. Output chỉ được ghi sau khi qua hai lần deterministic verification.
+
+Điểm số 100 không đến từ việc model đoán đúng 50 case. Nó đến từ việc rule engine
+đúng, các normalization contract đúng và Verifier khóa toàn bộ invariant trước
+khi ghi output.
+
+## 3. Sơ đồ xử lý tổng thể
 
 ```text
 input/EC_xxx.json
@@ -81,57 +91,57 @@ Order & Seller Agent   Payment Agent        Delivery Agent
        output/EC_xxx.json          logging/trace.jsonl
 ```
 
-Day la multi-agent pipeline chay trong mot Python process. Moi agent la mot class
-co ownership ro rang va trao doi bang `dict`. He thong khong khoi tao nhieu
-service doc lap va khong dung network de handoff giua cac domain agent.
+Đây là multi-agent pipeline chạy trong một Python process. Mỗi agent là một
+class có ownership rõ ràng. Handoff là các dictionary có schema ngầm định, không
+phải network call giữa nhiều service và không phải hội thoại văn bản tự do.
 
-## 3. Cac file chinh
+## 4. Bản đồ source code
 
-| File | Vai tro |
+| File | Vai trò |
 | --- | --- |
-| `src/main.py` | Dieu phoi toan bo luong chay 50 case |
-| `src/data_loader.py` | Doc, index va group cac CSV Olist |
+| `src/main.py` | Điều phối toàn bộ lượt chạy và handoff giữa các agent |
+| `src/data_loader.py` | Đọc, index và group dữ liệu Olist |
 | `src/agents.py` | Coordinator, Order/Seller, Payment, Delivery, Confidence |
-| `src/policy.py` | Danh gia rule, priority, refund va action |
-| `src/evidence.py` | Tao evidence ID va thu tu canonical |
-| `src/output_builder.py` | Lap rap structured facts thanh output schema |
-| `src/verifier.py` | Kiem tra schema, facts, policy, entity, evidence, tien |
-| `src/llm_reviewer.py` | Goi GPT-4o-mini de audit candidate |
-| `src/reconciler.py` | Ghi nhan LLM review, giu deterministic decision |
-| `src/config.py` | Doc `.env`, API key va model configuration |
-| `src/utils.py` | Decimal money, datetime va unique-list helpers |
-| `tests/test_pipeline.py` | Regression, hidden contract va mutation tests |
+| `src/policy.py` | Rule support, priority, refund và action |
+| `src/evidence.py` | Tạo evidence IDs và canonical ordering |
+| `src/output_builder.py` | Lắp structured artifacts thành output schema |
+| `src/verifier.py` | Kiểm tra schema, facts, entities, evidence và policy |
+| `src/llm_reviewer.py` | Gọi GPT-4o-mini để audit candidate |
+| `src/reconciler.py` | Ghi nhận audit nhưng giữ deterministic decision |
+| `src/config.py` | Đọc `.env`, API key và model configuration |
+| `src/utils.py` | Decimal money, datetime và unique-list helpers |
+| `tests/test_pipeline.py` | Regression, hidden contract và mutation tests |
 
-## 4. Giai doan khoi tao
+## 5. Giai đoạn khởi tạo
 
-Khi chay:
+Pipeline được chạy bằng:
 
 ```bash
 python -m src.main
 ```
 
-`main()` thuc hien cac buoc khoi tao sau:
+`main()` thực hiện lần lượt:
 
-1. Doc bien moi truong tu `.env` neu file ton tai.
-2. Tao `output/` va `logging/` neu chua co.
-3. Xoa cac `output/EC_*.json` cua lan chay truoc.
-4. Load du lieu Olist vao bo nho.
-5. Khoi tao tat ca agent va helper.
-6. Duyet input theo thu tu `EC_001` den `EC_050`.
+1. Đọc biến môi trường từ `.env` nếu file tồn tại.
+2. Tạo `output/` và `logging/` nếu chưa có.
+3. Xóa các `output/EC_*.json` của lượt chạy trước.
+4. Load và index dữ liệu Olist vào bộ nhớ.
+5. Khởi tạo các agent, Verifier và OutputBuilder.
+6. Duyệt input theo thứ tự tên file từ `EC_001` đến `EC_050`.
 
-Model mac dinh la `gpt-4o-mini`. API key doc tu `OPENAI_API_KEY`. Neu khong co
-API key, LLM Critic tra `SKIP`; deterministic pipeline van co the tao output.
+Model mặc định là `gpt-4o-mini`. API key được đọc từ `OPENAI_API_KEY`. Nếu không
+có key, LLM Critic trả `SKIP`; phần deterministic vẫn có thể sinh output.
 
-## 5. Data Store va bundle
+## 6. OlistDataStore và evidence bundle
 
-`OlistDataStore.load()` chi doc CSV mot lan:
+`OlistDataStore.load()` chỉ đọc CSV một lần:
 
-- `olist_orders_dataset.csv` thanh `orders_by_id`;
-- `olist_order_items_dataset.csv` thanh `items_by_order`;
-- `olist_order_payments_dataset.csv` thanh `payments_by_order`;
-- `olist_sellers_dataset.csv` thanh `sellers_by_id`.
+- `olist_orders_dataset.csv` thành `orders_by_id`;
+- `olist_order_items_dataset.csv` thành `items_by_order`;
+- `olist_order_payments_dataset.csv` thành `payments_by_order`;
+- `olist_sellers_dataset.csv` thành `sellers_by_id`.
 
-Voi moi `order_id`, `get_bundle()` tra:
+Với mỗi `order_id`, `get_bundle()` trả một snapshot:
 
 ```python
 {
@@ -143,12 +153,12 @@ Voi moi `order_id`, `get_bundle()` tra:
 }
 ```
 
-Bundle la snapshot du lieu dau vao chung cho moi domain agent. Agent khong tu
-doc lai CSV, do do cac agent cung phan tich dung mot phien ban facts.
+Tất cả domain agent nhận cùng bundle. Không agent nào tự đọc lại CSV, vì vậy các
+agent luôn phân tích cùng một phiên bản facts.
 
-## 6. Coordinator Agent
+## 7. Coordinator Agent
 
-Coordinator doc input JSON va tao `case_info`:
+Coordinator đọc input JSON và tạo `case_info`:
 
 ```python
 {
@@ -158,13 +168,15 @@ Coordinator doc input JSON va tao `case_info`:
 }
 ```
 
-Neu `claimed_order_id` bi thieu hoac order khong ton tai trong CSV, pipeline dung
-ngay bang `ValueError`. Noi dung `customer_request.message` khong duoc dung de
-tu tao facts; message chi la claim can kiem tra.
+Nếu thiếu `claimed_order_id`, Coordinator dừng bằng `ValueError`. Sau khi nhận
+`case_info`, `main()` lấy bundle và cũng dừng nếu order không tồn tại.
 
-## 7. Order & Seller Agent
+Pipeline không phân loại case dựa trên từ khóa trong customer message. Message
+chỉ mô tả claim; kết luận được xác định từ order ID và dữ liệu CSV.
 
-Agent nay so huu domain order, item va seller. Dau ra chinh:
+## 8. Order & Seller Agent
+
+Agent này sở hữu domain order, item và seller. Nó tạo artifact dạng:
 
 ```python
 {
@@ -178,16 +190,23 @@ Agent nay so huu domain order, item va seller. Dau ra chinh:
 }
 ```
 
-`item_total_brl` la tong `price`; `freight_total_brl` la tong `freight_value` cua
-tat ca item trong order. Seller ID duoc deduplicate va giu thu tu xuat hien dau
-tien. Output schema gioi han toi da nam item va nam seller.
+Các phép tính:
 
-Tien duoc cong bang `Decimal`, khong cong truc tiep bang binary float. Ket qua
-duoc quantize ve `0.01` voi `ROUND_HALF_UP`.
+```text
+item_total_brl = tổng price của tất cả item
+freight_total_brl = tổng freight_value của tất cả item
+```
 
-## 8. Payment Agent
+Seller IDs được deduplicate và giữ thứ tự xuất hiện đầu tiên. Item IDs dùng định
+dạng `<order_id>:<order_item_id>`. Output schema giới hạn tối đa năm item và năm
+seller.
 
-Payment Agent tinh:
+Tiền được cộng bằng `Decimal`, sau đó quantize về `0.01` với
+`ROUND_HALF_UP`. Cách này tránh sai số binary float ở bước cộng và làm tròn.
+
+## 9. Payment Agent
+
+Payment Agent tạo:
 
 ```python
 {
@@ -198,40 +217,48 @@ Payment Agent tinh:
 }
 ```
 
-`payment_value` la gia tri cua tung payment row, khong nhan tiep voi
-`payment_installments`. Payment IDs bat buoc duoc sort tang dan theo
-`payment_sequential` truoc khi dua vao entity va evidence.
+`payment_total_brl` là tổng `payment_value` của các payment rows. Không nhân
+`payment_value` với `payment_installments`, vì payment value đã là giá trị của
+payment row.
 
-Vi du raw CSV co thu tu `2, 1, 3`, output canonical phai la `1, 2, 3`. Day la
-normalization contract, khong phai thay doi noi dung thanh toan.
+Trước khi tạo entity hoặc evidence, payment rows được sắp xếp tăng dần theo
+`payment_sequential`:
 
-## 9. Delivery Agent
+```text
+Raw CSV order:       2, 1, 3
+Canonical output:    1, 2, 3
+```
 
-Delivery Agent tao hai facts quyet dinh:
+Đây là normalization contract. Nó không thay đổi số tiền, nhưng bảo đảm output
+có thứ tự ổn định và khớp submission schema.
+
+## 10. Delivery Agent
+
+Delivery Agent tạo hai facts chính:
 
 ```text
 delivered_late
   = order_delivered_customer_date > order_estimated_delivery_date
 
 seller_handoff_late
-  = order_delivered_carrier_date > shipping_limit_date cua item
+  = order_delivered_carrier_date > shipping_limit_date của item
 ```
 
-Neu mot item co carrier handoff sau `shipping_limit_date`, agent ghi lai item va
-seller do trong `late_item_ids` va `late_seller_ids`.
+Nếu carrier nhận hàng sau `shipping_limit_date`, agent ghi item và seller tương
+ứng vào `late_item_ids` và `late_seller_ids`.
 
-Phan biet trach nhiem:
+Ba trường hợp trách nhiệm:
 
-- `delivered_late = true`, `seller_handoff_late = true`: seller gay cham;
-- `delivered_late = true`, `seller_handoff_late = false`: logistics gay cham;
-- `delivered_late = false`: claim giao cham khong duoc du lieu ung ho.
+- Giao khách muộn và seller handoff muộn: seller chịu trách nhiệm.
+- Giao khách muộn nhưng seller handoff đúng hạn: logistics chịu trách nhiệm.
+- Giao khách đúng hạn: claim giao muộn không được dữ liệu ủng hộ.
 
-Timestamp duoc parse tu format Olist va so sanh truc tiep, khong tu suy dien mui
-gio hoac checkpoint khong co trong dataset.
+Timestamp được parse từ định dạng Olist và so sánh trực tiếp. Pipeline không tự
+suy diễn timezone hoặc tracking checkpoint không có trong dataset.
 
-## 10. Payment reconciliation
+## 11. Payment reconciliation
 
-Payment duoc xem la reconciled neu:
+Payment được coi là reconciled khi:
 
 ```text
 expected = round(item_total_brl + freight_total_brl, 2)
@@ -239,23 +266,23 @@ difference = abs(payment_total_brl - expected)
 reconciled = difference <= 0.10 BRL
 ```
 
-Sai so `0.10 BRL` den tu policy. Tat ca phep tinh su dung Decimal-compatible
-values de tranh sai so float lam thay doi ket qua o bien.
+Sai số `0.10 BRL` đến từ `EC_POLICY_V1`. Tất cả giá trị tham gia phép tính được
+chuyển qua Decimal-compatible representation.
 
-## 11. Policy Agent va priority
+## 12. Policy Agent và thứ tự ưu tiên
 
-Policy Agent danh gia mot rule-support matrix theo dung thu tu sau:
+Policy Agent đánh giá toàn bộ rule theo đúng thứ tự:
 
-| Priority | Primary issue | Dieu kien | Responsible party | Refund | Action |
+| Priority | Primary issue | Điều kiện | Party | Refund | Action |
 | ---: | --- | --- | --- | ---: | --- |
-| 1 | `canceled_order_paid` | status canceled va payment > 0 | platform | payment total | `issue_full_refund` |
-| 2 | `unavailable_order_paid` | status unavailable va payment > 0 | platform | payment total | `issue_full_refund` |
-| 3 | `late_delivery_seller` | giao cham va seller handoff cham | seller vi pham | freight total | `refund_freight` |
-| 4 | `late_delivery_logistics` | giao cham va seller handoff dung han | logistics | freight total | `refund_freight` |
-| 5 | `valid_split_payment` | co it nhat 2 payment va reconciled | khong co | 0 | `explain_valid_split_payment` |
-| 6 | `unsupported_late_claim` | giao dung han va reconciled | khong co | 0 | `reject_late_refund` |
+| 1 | `canceled_order_paid` | canceled và payment > 0 | platform | payment total | `issue_full_refund` |
+| 2 | `unavailable_order_paid` | unavailable và payment > 0 | platform | payment total | `issue_full_refund` |
+| 3 | `late_delivery_seller` | giao muộn và seller handoff muộn | seller vi phạm | freight total | `refund_freight` |
+| 4 | `late_delivery_logistics` | giao muộn, seller handoff đúng hạn | logistics | freight total | `refund_freight` |
+| 5 | `valid_split_payment` | ít nhất 2 payment và reconciled | không có | 0 | `explain_valid_split_payment` |
+| 6 | `unsupported_late_claim` | giao đúng hạn và reconciled | không có | 0 | `reject_late_refund` |
 
-Rule-support matrix co dang:
+Kết quả đánh giá có dạng:
 
 ```python
 {
@@ -272,59 +299,84 @@ Rule-support matrix co dang:
 }
 ```
 
-Neu nhieu rule cung `True`, rule co priority cao hon thang. Vi du order giao dung
-han va co nhieu payment hop le co the ung ho ca `valid_split_payment` va
-`unsupported_late_claim`; pipeline bat buoc chon `valid_split_payment`.
+Nếu nhiều rule cùng đúng, rule có priority cao hơn thắng. Ví dụ order giao đúng
+hạn và có nhiều payment hợp lệ có thể đồng thời hỗ trợ `valid_split_payment` và
+`unsupported_late_claim`; pipeline phải chọn `valid_split_payment`.
 
-Policy Agent sau do tao deterministic decision gom issue, status, cause code,
-responsible parties, refund va action. LLM khong tham gia buoc nay.
+Sau khi chọn issue, Policy Agent ánh xạ deterministic sang:
 
-## 12. Confidence Calibration Agent
+- `case_status`;
+- `cause_code`;
+- `responsible_parties`;
+- `recommended_refund_brl`;
+- `resolution_actions`.
 
-Confidence Agent chay sau Policy Agent. Agent kiem tra:
+LLM không tham gia bước chọn policy.
+
+## 13. Confidence Calibration Agent
+
+Confidence Agent chạy sau Policy Agent và kiểm tra:
 
 ```text
 decision.primary_issue == rule_evaluation.selected_issue
 ```
 
-Neu khong khop, pipeline dung va khong cap confidence. Neu khop, decision duoc
-copy va gan `confidence = 1.0`.
+Nếu không khớp, pipeline dừng. Nếu khớp, agent copy decision và gán:
 
-`1.0` o day mang nghia "ket qua duoc xac dinh hoan toan boi rule va verified
-facts", khong phai xac suat do LLM du doan. Verifier se tu choi deterministic
-output co confidence khac `1.0`.
+```python
+confidence = 1.0
+```
 
-## 13. Evidence Composer Agent
+`1.0` có nghĩa quyết định được xác định hoàn toàn bằng verified CSV facts và
+deterministic policy. Đây không phải xác suất do LLM dự đoán. Final Verifier sẽ
+từ chối verified deterministic output có confidence khác `1.0`.
 
-Evidence Composer chuyen source-row provenance thanh evidence IDs. Thu tu
-canonical:
+## 14. Evidence Composer Agent
+
+Evidence Composer chuyển source-row provenance thành evidence IDs theo thứ tự:
 
 ```text
 order -> item -> payment -> seller -> policy
 ```
 
-Quy tac cu the:
+Quy tắc cụ thể:
 
-1. Luon them `order:<order_id>`.
-2. Them toi da ba item evidence.
-3. Them toi da ba payment evidence da sort theo sequence.
-4. Chi them seller evidence neu cause la `SELLER_HANDOFF_AFTER_LIMIT`.
-5. Giu toi da chin source evidence.
-6. Them `policy:<cause_code>` o cuoi, tong toi da muoi evidence.
+1. Luôn thêm `order:<order_id>`.
+2. Thêm tối đa ba item evidence.
+3. Thêm tối đa ba payment evidence đã sort theo sequence.
+4. Chỉ thêm seller evidence nếu cause là `SELLER_HANDOFF_AFTER_LIMIT`.
+5. Giữ tối đa chín source evidence.
+6. Thêm `policy:<cause_code>` ở cuối.
+7. Tổng evidence không vượt quá mười IDs.
 
-Seller co the xuat hien trong `affected_entities.seller_ids` nhung khong xuat
-hien trong `evidence_ids`. Hai truong nay co y nghia khac nhau:
+### Affected entity khác causal evidence
 
-- affected entity: seller co lien quan toi order;
-- causal evidence: seller row truc tiep ho tro ket luan seller gay ra loi.
+Seller có thể xuất hiện trong `affected_entities.seller_ids` nhưng không xuất
+hiện trong `evidence_ids`:
 
-Vi vay seller evidence chi hop le cho `late_delivery_seller`. Them seller evidence
-vao canceled, logistics, split-payment hoac unsupported-claim la false positive.
+- affected entity trả lời: seller nào liên quan tới order;
+- causal evidence trả lời: dòng nào trực tiếp chứng minh nguyên nhân.
 
-## 14. Output Builder va candidate output
+Seller evidence chỉ hợp lệ khi seller handoff sau giới hạn. Thêm seller evidence
+vào canceled, unavailable, logistics, split payment hoặc unsupported claim là
+false positive.
 
-Output Builder khong phan tich nghiep vu. No chi lap rap cac artifact da duoc agent
-tao thanh schema:
+### Ví dụ split payment
+
+```text
+order:<id>
+item:<id>:1
+payment:<id>:1
+payment:<id>:2
+policy:MULTIPLE_PAYMENTS_RECONCILED
+```
+
+Không có seller evidence vì seller không phải nguyên nhân của split payment.
+
+## 15. Output Builder
+
+OutputBuilder không phân tích nghiệp vụ. Nó chỉ lắp các artifact đã được agent
+tạo thành schema cuối:
 
 ```text
 assessment
@@ -335,64 +387,78 @@ financial_resolution
 resolution_actions
 ```
 
-Candidate output duoc build truoc LLM de deterministic Verifier co the kiem tra
-toan bo contract truoc khi gui bat ky du lieu nao sang model.
+Builder nhận:
 
-## 15. Deterministic Verifier
+- `case_info` từ Coordinator;
+- entity và totals từ domain agents;
+- issue, cause, party, refund và action từ Policy Agent;
+- confidence từ Confidence Agent;
+- evidence từ Evidence Composer.
 
-Verifier kiem tra theo nhieu lop:
+Candidate được build trước LLM để Verifier kiểm tra toàn bộ deterministic
+contract trước khi gửi candidate sang model.
 
-### 15.1 Schema va limit
+## 16. Deterministic Verifier
 
-- du bay top-level keys;
-- issue va status thuoc enum;
-- confidence nam trong `[0, 1]`;
-- khong vuot entity/evidence/cause/party/action limits;
-- evidence ID dung regex.
+Verifier không chỉ kiểm tra JSON hợp lệ. Nó dựng lại expected contract từ facts
+và bundle rồi so sánh exact value, kể cả thứ tự của arrays.
 
-### 15.2 Cross-field mapping
+### 16.1 Schema và giới hạn
 
-- issue phai khop cause code;
-- issue phai khop case status;
-- issue phai khop resolution action;
-- responsible party phai khop issue.
+- Có đủ bảy top-level keys.
+- Issue và status thuộc enum cho phép.
+- Confidence nằm trong `[0, 1]`.
+- Entity sets không vượt quá năm phần tử.
+- Evidence không vượt quá mười IDs.
+- Root causes, parties và actions không vượt giới hạn.
+- Evidence IDs đúng regex.
 
-### 15.3 Financial contract
+### 16.2 Cross-field mapping
 
-- item, freight va payment totals phai khop facts;
-- canceled/unavailable refund bang payment total;
-- late-delivery refund bang freight total;
-- no-action issues refund bang `0.0`;
-- split payment phai co nhieu payment row va reconciled.
+- Issue phải khớp cause code.
+- Issue phải khớp case status.
+- Issue phải khớp resolution action.
+- Responsible party phải khớp issue.
 
-### 15.4 Rule va confidence
+### 16.3 Financial contract
 
-- output issue phai bang highest-priority selected rule;
-- verified deterministic decision phai co confidence `1.0`.
+- Item, freight và payment totals phải khớp domain facts.
+- Canceled/unavailable refund bằng payment total.
+- Late delivery refund bằng freight total.
+- No-action issues refund bằng `0.0`.
+- Split payment phải có nhiều payment rows và reconciled.
 
-### 15.5 Entity va evidence
+### 16.4 Rule và confidence
 
-- affected entities phai bang cac row trong bundle;
-- payment IDs phai o canonical sequence order;
-- evidence sequence phai bang Evidence Composer output;
-- moi evidence ID phai ton tai trong evidence catalog;
-- policy evidence phai khop root cause;
-- seller evidence chi duoc xuat khi seller gay cham.
+- Output issue phải bằng highest-priority selected rule.
+- Verified deterministic decision phải có confidence `1.0`.
 
-Verifier khong chi kiem tra "JSON hop le". No tinh lai expected contract tu facts
-va so sanh exact value, bao gom thu tu mang.
+### 16.5 Entity contract
 
-## 16. GPT-4o-mini Critic Agent
+- Order ID phải là order trong bundle.
+- Item IDs phải khớp item rows.
+- Seller IDs phải khớp unique sellers.
+- Payment IDs phải khớp payment rows và đúng canonical sequence order.
 
-LLM nhan:
+### 16.6 Evidence contract
 
-- order, payment va delivery facts;
+- Evidence sequence phải bằng Evidence Composer output.
+- Mỗi evidence ID phải tồn tại trong evidence catalog.
+- Policy evidence phải khớp root cause.
+- Không được mất item/payment cần thiết.
+- Không được có seller evidence ngoài seller-caused late delivery.
+
+## 17. GPT-4o-mini Critic Agent
+
+LLM nhận:
+
+- order, payment và delivery facts;
 - rule-support matrix;
 - expected evidence IDs;
 - candidate output;
 - authoritative audit contract.
 
-Request dung:
+Request được cấu hình:
 
 ```text
 model: gpt-4o-mini
@@ -401,7 +467,7 @@ seed: 42
 response_format: strict JSON Schema
 ```
 
-Model chi duoc tra:
+Model chỉ được trả:
 
 ```python
 {
@@ -419,13 +485,13 @@ Model chi duoc tra:
 }
 ```
 
-LLM khong duoc tra patch, ID moi, amount moi, issue moi hay action moi. Neu API
-loi, timeout, tra sai JSON, hoac khong co key, agent tra `ERROR`/`SKIP` artifact
-thay vi lam pipeline mat deterministic facts.
+Model không được trả patch, ID mới, amount mới, issue mới, party mới hoặc action
+mới. Nếu API lỗi, timeout, trả sai JSON hoặc không có API key, agent trả artifact
+`ERROR` hoặc `SKIP` thay vì thay đổi deterministic facts.
 
-## 17. Reconciliation Agent
+## 18. Reconciliation Agent
 
-Reconciliation Agent co chu dich bao thu:
+Reconciliation Agent giữ trust boundary rõ ràng:
 
 ```python
 final_decision = candidate_decision
@@ -433,46 +499,46 @@ llm_output_applied = False
 review_required = llm_verdict == "REVIEW"
 ```
 
-Neu LLM bat dong, y kien duoc ghi vao trace de con nguoi xem. Model khong co
-quyen thay doi submitted output. Cach nay giu duoc tinh audit cua multi-agent
-nhung loai bo kha nang LLM hallucination lam hong ket qua deterministic.
+Nếu LLM không đồng ý, ý kiến được ghi vào trace để con người xem. LLM không có
+quyền thay đổi output nộp bài. Thiết kế này giữ được audit trail của multi-agent
+nhưng không cho hallucination đi vào decision path.
 
-## 18. Final build va final verification
+## 19. Final build và final verification
 
 Sau reconciliation, pipeline:
 
-1. Compose lai evidence theo final cause.
-2. Build lai final output.
-3. Chay Verifier lan hai.
-4. Ghi `output/EC_xxx.json` neu tat ca check deu pass.
+1. Compose lại evidence theo final cause.
+2. Build lại final output.
+3. Chạy Verifier lần thứ hai.
+4. Chỉ ghi `output/EC_xxx.json` khi mọi check đều pass.
 
-Hai verifier gate bao ve hai bien:
+Hai cổng xác minh có mục đích khác nhau:
 
-- pre-LLM gate chung minh candidate ban dau dung;
-- final gate chung minh output sau audit/reconciliation van dung.
+- Pre-LLM gate chứng minh candidate ban đầu đúng.
+- Final gate chứng minh output sau audit/reconciliation vẫn đúng.
 
-## 19. Trace va metadata
+## 20. Trace và metadata
 
-Moi case tao mot dong JSON trong `logging/trace.jsonl`, bao gom:
+Mỗi case tạo một dòng trong `logging/trace.jsonl`, gồm:
 
-- case va order ID;
-- danh sach agent da tham gia;
+- case ID và order ID;
+- danh sách agent tham gia;
 - full rule-support matrix;
 - deterministic issue;
-- LLM verdict, reason va field checks;
-- LLM output co duoc ap dung hay khong;
-- final issue, status, refund va execution status.
+- LLM verdict, reason và field checks;
+- LLM output có được áp dụng hay không;
+- final issue, status, refund và execution status.
 
-Trace duoc ghi vao `trace.jsonl.tmp`. Chi khi du 50 case, file tam moi replace
-`trace.jsonl`. Neu process bi timeout giua chung, trace hoan chinh truoc do khong
-bi ghi de boi mot file nua vo.
+Trace được ghi vào `trace.jsonl.tmp`. Chỉ khi xử lý xong toàn bộ case, file tạm
+mới replace `trace.jsonl`. Nếu process timeout giữa chừng, trace hoàn chỉnh của
+lượt chạy trước không bị ghi đè bằng file nửa vời.
 
 `logging/metadata.json` ghi model, provider, framework, runtime, policy version
-va thoi gian generate.
+và thời điểm generate.
 
-## 20. Vi du EC_001
+## 21. Ví dụ đầy đủ với EC_001
 
-Facts tu CSV:
+### 21.1 Dữ liệu nguồn
 
 ```text
 order_status: delivered
@@ -485,7 +551,7 @@ freight: 12.04
 payment: 131.94
 ```
 
-Domain analysis:
+### 21.2 Domain facts
 
 ```text
 delivered_late = true
@@ -493,10 +559,17 @@ seller_handoff_late = true
 payment_reconciled = true
 ```
 
-Policy selection:
+Giải thích:
+
+- Khách nhận hàng sau ngày estimated delivery.
+- Carrier nhận hàng sau shipping limit của seller.
+- Payment bằng item price cộng freight.
+
+### 21.3 Policy decision
 
 ```text
 primary_issue = late_delivery_seller
+case_status = action_required
 cause = SELLER_HANDOFF_AFTER_LIMIT
 responsible party = seller f7496d659ca9fdaf323c0aae84176632
 refund = freight total = 12.04 BRL
@@ -504,7 +577,7 @@ action = refund_freight
 confidence = 1.0
 ```
 
-Evidence:
+### 21.4 Evidence
 
 ```text
 order:e2a03ccf5ea816036608b2d8c3ab8e60
@@ -514,20 +587,26 @@ seller:f7496d659ca9fdaf323c0aae84176632
 policy:SELLER_HANDOFF_AFTER_LIMIT
 ```
 
-LLM audit co the `ACCEPT` hoac `REVIEW`, nhung deterministic final decision van
-la ket qua tren neu hai Verifier gate deu pass.
+Seller evidence xuất hiện vì seller trực tiếp gây ra late handoff. Nếu đây là
+`late_delivery_logistics`, seller vẫn có thể nằm trong affected entities nhưng
+seller evidence sẽ bị loại khỏi causal evidence.
 
-## 21. Test strategy
+### 21.5 LLM audit
 
-`tests/test_pipeline.py` bao gom:
+LLM có thể trả `ACCEPT` hoặc `REVIEW`. Dù verdict nào, final decision vẫn là kết
+quả deterministic ở trên nếu hai Verifier gate đều pass.
 
-1. Build va strict-verify tat ca 50 case.
-2. Regression cho order co ba item de khong mat evidence.
-3. Hidden contract test:
-   - confidence luon `1.0`;
-   - payment sequence luon tang dan;
-   - seller evidence chi co trong seller-caused issue.
-4. Mutation tests co tinh sua:
+## 22. Test strategy
+
+`tests/test_pipeline.py` bao gồm:
+
+1. Build và strict-verify toàn bộ 50 case.
+2. Regression test cho order có ba item để không mất evidence.
+3. Hidden contract tests:
+   - confidence luôn `1.0`;
+   - payment sequence luôn tăng dần;
+   - seller evidence chỉ có trong seller-caused issue.
+4. Mutation tests cố tình sửa:
    - evidence;
    - refund;
    - affected seller;
@@ -535,38 +614,100 @@ la ket qua tren neu hai Verifier gate deu pass.
    - responsible party.
 5. Strict JSON Schema test cho LLM audit.
 
-Chay test:
+Chạy test:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## 22. Dieu pipeline khong lam
+Mutation tests chứng minh Verifier không chỉ kiểm tra happy path. Một output có
+schema hợp lệ nhưng sai nghiệp vụ vẫn bị từ chối.
 
-- Khong hardcode decision theo `EC_001` den `EC_050`.
-- Khong dung customer message de tao su kien khong co trong CSV.
-- Khong suy dien refund transaction vi dataset khong co refund ledger.
-- Khong suy dien tracking checkpoint theo item.
-- Khong cho LLM sinh evidence ID.
-- Khong cho LLM thay policy priority.
-- Khong cho LLM ghi output truc tiep.
+## 23. Các submission contract quan trọng
 
-Case IDs chi xuat hien trong tests de regression. Production logic chi phu thuoc
-vao order facts, payment facts, delivery facts va `EC_POLICY_V1`.
+Ba normalization contract có ảnh hưởng trực tiếp tới output:
 
-## 23. Vi sao pipeline co the tai lap
+### 23.1 Confidence
 
-Voi cung input va CSV, deterministic agents luon tao cung:
+Mọi official case đều được xác định hoàn toàn bằng verified rule, do đó
+confidence phải là `1.0`.
 
-- totals;
-- booleans delivery/payment;
-- selected rule;
+### 23.2 Payment ordering
+
+`affected_entities.payment_ids` và payment evidence phải được sort theo
+`payment_sequential`, không giữ thứ tự ngẫu nhiên trong CSV.
+
+### 23.3 Causal seller evidence
+
+Seller evidence chỉ được phép xuất hiện khi cause là
+`SELLER_HANDOFF_AFTER_LIMIT`. Việc seller liên quan tới order không tự động biến
+seller row thành evidence cho nguyên nhân.
+
+Các contract này là rule tổng quát. Production source không chứa điều kiện theo
+`EC_001` đến `EC_050`.
+
+## 24. Những việc pipeline không làm
+
+- Không hardcode decision theo case ID.
+- Không dùng customer message để tạo facts không có trong CSV.
+- Không suy diễn refund transaction vì dataset không có refund ledger.
+- Không suy diễn tracking checkpoint theo item.
+- Không nhân payment value với installments.
+- Không cho LLM sinh evidence ID.
+- Không cho LLM thay đổi policy priority.
+- Không cho LLM ghi output trực tiếp.
+
+Case IDs chỉ xuất hiện trong regression tests để khóa lỗi đã biết. Production
+logic chỉ phụ thuộc vào order facts, payment facts, delivery facts và
+`EC_POLICY_V1`.
+
+## 25. Failure handling
+
+| Tình huống | Hành vi |
+| --- | --- |
+| Thiếu claimed order ID | Coordinator raise `ValueError` |
+| Order không tồn tại | Main dừng case bằng `ValueError` |
+| Sai schema hoặc mapping | Verifier raise `ValueError` |
+| Sai totals/refund | Verifier raise `ValueError` |
+| Evidence không tồn tại | Verifier raise `ValueError` |
+| Evidence sai thứ tự | Verifier raise `ValueError` |
+| LLM HTTP error | Critic trả `ERROR`, không sửa decision |
+| LLM timeout | Critic trả `ERROR`, không sửa decision |
+| Không có API key | Critic trả `SKIP`, deterministic path vẫn chạy |
+| LLM trả `REVIEW` | Ghi trace, không áp dụng output của LLM |
+
+## 26. Vì sao pipeline có thể tái lập
+
+Với cùng input và CSV, deterministic agents luôn tạo cùng:
+
+- monetary totals;
+- delivery/payment booleans;
+- rule-support matrix;
+- selected issue;
 - responsible party;
-- refund/action;
-- entity order;
+- refund và action;
+- entity ordering;
 - evidence sequence;
 - confidence.
 
-LLM verdict co the khac trong mot so lan chay, nhung `llm_output_applied` luon
-`false`, nen output submitted khong thay doi. Day la ranh gioi giua decision path
-va audit path trong kien truc hien tai.
+LLM verdict có thể khác trong một số lượt chạy, nhưng
+`llm_output_applied = false`, nên submitted output không thay đổi. Đây là ranh
+giới rõ ràng giữa decision path và audit path.
+
+```text
+Decision path: CSV -> facts -> policy -> normalization -> verifier -> output
+Audit path:                                candidate -> LLM -> trace
+```
+
+## 27. Artifact đầu ra
+
+Sau một lượt chạy thành công:
+
+- `output/EC_001.json` đến `output/EC_050.json` chứa final decisions;
+- `logging/trace.jsonl` chứa 50 trace records;
+- `logging/metadata.json` chứa runtime metadata;
+- `output.zip` là archive nộp bài, chứa đúng thư mục `output/` và 50 JSON.
+
+Pipeline không tự đóng ZIP trong `main.py`. ZIP được tạo sau khi output đã qua
+xác minh và phải được kiểm tra để không chứa `.gitkeep`, trace, metadata, source
+code hoặc file lạ.
